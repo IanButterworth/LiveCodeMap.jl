@@ -6,6 +6,11 @@ what Julia is doing: running code, type inference, LLVM, garbage collection,
 package loading, or parsing and lowering. Methods ring as they are compiled,
 with their inference and LLVM time.
 
+![LiveCodeMap running examples/demo.jl: heat moves from sorting to strings, dicts, a burst of compilation and then BLAS](docs/demo.gif)
+
+*[`examples/demo.jl`](examples/demo.jl) on Julia 1.13.5. The same recording
+at full resolution: [docs/demo.mp4](docs/demo.mp4).*
+
 ```julia
 # julia -t auto,2
 using LiveCodeMap
@@ -21,6 +26,14 @@ it watches. LiveCodeMap takes over the sampling profiler, so don't use `@profile
 while it runs. Julia 1.12 or later.
 
 ## What it shows
+
+| | |
+|:-:|:-:|
+| ![Overview during a burst of compilation](docs/overview.png) | ![A compile trigger hovered](docs/triggers.png) |
+| While `crunch` is compiled for new argument types: rings mark compiled methods, and the right column lists them with their inference and LLVM time. | Hovering a compile trigger draws lines from the calling code to everything it caused to be compiled. |
+| ![Zoomed in on sort.jl, with a tooltip](docs/zoom.png) | |
+| Zoomed in on `sort.jl` while sorting. Faint lines mark file boundaries; the tooltip shows the method's share of a thread. | |
+
 
 - **The map.** Each module gets runs of a space-filling curve in load order,
   with room to grow, so methods keep their place as code loads and you learn
@@ -80,6 +93,40 @@ sorting, strings, dictionaries, compiling, linear algebra and parsing.
 - The agent sleeps and writes with plain system calls rather than libuv, so a
   busy main thread can't stall it.
 - The server and browser do the layout, fading and drawing.
+
+## Overhead
+
+A single-threaded workload (sorting, string building, `Dict` inserts) timed
+with LiveCodeMap off and on, at its default 1 ms sampling delay, under
+`-t auto,2`. "Samples/s" counts stack samples the server received, summed
+over threads.
+
+| Julia | Threads | Off | On | Slowdown | Samples/s |
+|:--|--:|--:|--:|--:|--:|
+| 1.12.7 * | 15+2 | 3.19 s | 3.30 s | +3.3% | 847 |
+| 1.13.5 | 15+2 | 2.76 s | 2.85 s | +3.2% | 759 |
+| 1.14.0-beta2 | 15+2 | 2.15 s | 2.21 s | +3.0% | 708 |
+| master ([`d1be4fe`](https://github.com/JuliaLang/julia/commit/d1be4fee10)) | 15+2 | 2.20 s | 2.24 s | +2.1% | 724 |
+| master + framehop ([JuliaLang/julia#62395](https://github.com/JuliaLang/julia/pull/62395)) | 15+2 | 2.19 s | 2.22 s | +1.4% | 728 |
+
+Medians of 8 runs per build: each build ran twice, in the order 1.13, 1.14,
+master, framehop, then back, each time off, on, on, off, twice in a fresh
+process. Apple M5 Pro, macOS 27.2. The off times vary by about 3% between
+runs, so the slowdowns above are all within noise of each other, framehop
+included.
+
+\* 1.12 starts fewer threads for `-t auto,2`, so it was rerun later with
+`-t 15,2`, in the order 1.12, 1.13, 1.13, 1.12. In that run 1.13 came out at
++1.1% and 812 samples/s, against +3.2% and 759 above, which shows how much
+these numbers move from one run to the next.
+
+On macOS the sampler takes one sample of every thread in turn, then waits
+the 1 ms delay. About 730 samples/s over 17 threads is about 43 rounds a
+second, or roughly 1.3 ms per thread sample. A first run of 1.12, which
+started only 7 threads, gave about the same time per thread sample. Framehop doesn't change it, so most of that time is not
+spent unwinding stacks. So each thread is sampled about 40 times a second
+here, not 1000, and the faster unwinding in the framehop PR makes no
+measurable difference to LiveCodeMap's overhead or sample rate.
 
 ## Limits
 

@@ -97,8 +97,18 @@ function displayfile(file::String)
         file
     end
     startswith(f, Sys.STDLIB * "/") && return "@stdlib" * f[length(Sys.STDLIB)+1:end]
+    # Some Base files, such as JuliaSyntax's, keep the path of the machine that built Julia.
+    # Show them relative to base/, like other Base files, if the local copy is there.
+    if isabspath(f) && !isfile(f)
+        i = findlast("/base/", f)
+        if i !== nothing
+            rel = f[last(i)+1:end]
+            isfile(joinpath(BASEDIR, rel)) && return rel
+        end
+    end
     return Base.contractuser(f)
 end
+const BASEDIR = joinpath(Sys.BINDIR, Base.DATAROOTDIR, "julia", "base")
 
 function method_node(m::Method)
     id = get(S.node_ids, m, Int32(0))

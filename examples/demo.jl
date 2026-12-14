@@ -6,14 +6,14 @@ LiveCodeMap.start(open = get(ENV, "LIVECODEMAP_OPEN", "1") == "1")
 crunch(x) = sum(x .* 2) + prod(reverse(x))
 
 function phase(name, f, secs)
-    println(name)
+    println(name); flush(stdout)
     t = time()
     while time() - t < secs
         f()
     end
 end
 
-println("loading packages")
+println("loading packages"); flush(stdout)
 @eval using SparseArrays, Statistics, Dates, Printf, Test, Distributed, Serialization, TOML, Markdown, InteractiveUtils
 
 for round in 1:3
