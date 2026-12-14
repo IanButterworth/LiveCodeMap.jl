@@ -42,7 +42,8 @@ while it runs. Julia 1.12 or later.
   that thread.
 
 The left column shows what is running and the right one what is compiling.
-Either folds to a strip. The compile column folds itself while nothing has
+Either folds to a strip: click its empty space, and click the strip to open
+it again. The compile column folds itself while nothing has
 been compiled for 10 seconds, and a folded one lights up while compiling.
 Hold stops the fading and averages since you pressed it; pause freezes the map.
 

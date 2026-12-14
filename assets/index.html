@@ -21,6 +21,7 @@
   #side { left: 0; width: var(--left); border-right: 1px solid #222831; }
   #rside { right: 0; width: var(--right); border-left: 1px solid #222831; }
   /* A collapsed column is a strip with its name, which opens it again. */
+  .side { cursor: pointer; } .side > * { cursor: auto; }
   .side.closed { padding: 8px 0; cursor: pointer; }
   /* Fixed width, so the text is clipped rather than re-wrapped while a column slides. */
   .side > :not(.fold) { transition: opacity .15s; width: 246px; flex-shrink: 0; }
@@ -162,7 +163,7 @@ let nodes = new Map();           // id -> node
 let batches = [];                // node batches in arrival order, to redo the layout
 let regions = new Map();         // top -> {name, hue, chunks:[{start,len,used}], count}
 let curve = null, cap = 0, gridW = 0, gridH = 0, cellNode = null, aspect = 0, nextSlot = 0;
-let fileLabels = [], borders = null;
+let fileLabels = [], borders = null, fileBorders = null, regionOf = null;
 let hello = null;
 let edgeHeat = new Map();        // "a,b" -> heat
 let active = new Set();          // nodes with heat
@@ -267,13 +268,14 @@ function relayout() {
   finishLayout();
 }
 
-let grew = false;
+let grew = false, fileDirty = false;
 function addBatch(batch) {
   batches.push(batch);
   grew = false;
   if (!curve || !place(batch)) { relayout(); return; }
   if (grew) { finishLayout(); return; }
   for (const n of batch) paintCell(n);   // new methods in room already drawn
+  fileDirty = true;
   placeLabels(); needBase = true;
 }
 
@@ -308,7 +310,7 @@ function finishLayout() {
     if (x + 1 < gridW && owner[y * gridW + x + 1] !== o) { p.moveTo(x + 1, y); p.lineTo(x + 1, y + 1); }
     if (y + 1 < gridH && owner[(y + 1) * gridW + x] !== o) { p.moveTo(x, y + 1); p.lineTo(x + 1, y + 1); }
   }
-  borders = p;
+  borders = p; regionOf = owner; fileDirty = true;
   // The grid image: free room, methods that have not run, methods that have.
   gridC.width = gridW; gridC.height = gridH;
   grctx.fillStyle = "#0b0d10"; grctx.fillRect(0, 0, gridW, gridH);
@@ -318,6 +320,22 @@ function finishLayout() {
   });
   for (const n of nodes.values()) if (n.placed) paintCell(n);
   needBase = true;
+}
+// Faint lines between neighbouring methods of one module that come from
+// different files. Free room gets none, so a file's run is not boxed in.
+function fileLines(owner) {
+  const fid = new Int32Array(cap).fill(-1), ids = new Map();
+  for (const n of nodes.values()) if (n.placed) {
+    let k = ids.get(n.file); if (k === undefined) ids.set(n.file, k = ids.size);
+    fid[n.cy * gridW + n.cx] = k;
+  }
+  const p = new Path2D(), at = (x, y) => y * gridW + x;
+  const split = (a, b) => fid[a] >= 0 && fid[b] >= 0 && fid[a] !== fid[b] && owner[a] === owner[b];
+  for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++) {
+    if (x + 1 < gridW && split(at(x, y), at(x + 1, y))) { p.moveTo(x + 1, y); p.lineTo(x + 1, y + 1); }
+    if (y + 1 < gridH && split(at(x, y), at(x, y + 1))) { p.moveTo(x, y + 1); p.lineTo(x + 1, y + 1); }
+  }
+  return p;
 }
 function paintCell(n) {
   const h = regions.get(n.top).hue;
@@ -340,6 +358,7 @@ function drawBase() {
   bctx.imageSmoothingEnabled = false;
   bctx.drawImage(gridC, x0, y0, gridW * c, gridH * c);
   bctx.save(); bctx.translate(x0, y0); bctx.scale(c, c);
+  if (fileDirty && regionOf) { fileBorders = fileLines(regionOf); fileDirty = false; }
   bctx.strokeStyle = "rgba(200,210,230,0.35)"; bctx.lineWidth = Math.max(1, DPR()) / c;
   bctx.stroke(borders);
   if (c > 6 * DPR()) {   // cell outlines once zoomed in
@@ -347,6 +366,10 @@ function drawBase() {
     for (let x = 0; x <= gridW; x++) { bctx.moveTo(x, 0); bctx.lineTo(x, gridH); }
     for (let y = 0; y <= gridH; y++) { bctx.moveTo(0, y); bctx.lineTo(gridW, y); }
     bctx.stroke();
+  }
+  if (fileBorders) {
+    bctx.strokeStyle = `rgba(200,210,230,${c > 6 * DPR() ? 0.22 : 0.13})`; bctx.lineWidth = Math.max(1, DPR()) / c;
+    bctx.stroke(fileBorders);
   }
   bctx.restore();
 }
@@ -835,8 +858,14 @@ function setColumns() {
 }
 $("lfold").onclick = (e) => { e.stopPropagation(); leftOpen = !leftOpen; setColumns(); };
 $("rfold").onclick = (e) => { e.stopPropagation(); const open = !$("rside").classList.contains("closed"); rightOpen = !open; setColumns(); };
-$("side").addEventListener("click", () => { if (!leftOpen) { leftOpen = true; setColumns(); } });
-$("rside").addEventListener("click", () => { if ($("rside").classList.contains("closed")) { rightOpen = true; setColumns(); } });
+// A click on a folded strip opens it; one on an open column's empty space folds it.
+$("side").addEventListener("click", (e) => {
+  if (!leftOpen || e.target === e.currentTarget) { leftOpen = !leftOpen; setColumns(); }
+});
+$("rside").addEventListener("click", (e) => {
+  const closed = $("rside").classList.contains("closed");
+  if (closed || e.target === e.currentTarget) { rightOpen = closed; setColumns(); }
+});
 
 function resize() {
   const d = DPR();
