@@ -14,7 +14,7 @@ function phase(name, f, secs)
 end
 
 println("loading packages"); flush(stdout)
-@eval using SparseArrays, Statistics, Dates, Printf, Test, Distributed, Serialization, TOML, Markdown, InteractiveUtils
+using SparseArrays, Statistics, Dates, Printf, Test, Distributed, Serialization, TOML, Markdown, InteractiveUtils
 
 for round in 1:3
     phase("sorting", () -> sort!(rand(10^5)), 4)

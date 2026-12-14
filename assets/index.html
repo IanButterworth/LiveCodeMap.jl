@@ -84,7 +84,7 @@
   #scope { color: #58a6ff; text-decoration: none; }
   #status.ok { color: #3fb950; } #status.bad { color: #f85149; }
   #help { position: absolute; left: 8px; bottom: 6px; color: #7d8590; pointer-events: none; font-size: 11px;
-    text-shadow: 0 0 4px #000; }
+    text-shadow: 0 0 4px #000; right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #filter { position: absolute; right: 8px; top: 6px; background: #1f6feb; color: #fff; padding: 2px 8px;
     border-radius: 10px; display: none; cursor: pointer; }
 </style>
@@ -108,7 +108,7 @@
   <canvas id="base"></canvas>
   <canvas id="heat"></canvas>
   <div id="tip"></div>
-  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper from caller to callee; a pinned method's callers are amber</div>
+  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper to the callee; a pinned method's callers are amber</div>
   <div id="filter"></div>
 </div>
 <div id="tlwrap"><canvas id="tl"></canvas></div>
