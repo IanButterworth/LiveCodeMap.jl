@@ -1,0 +1,141 @@
+# The server runs in its own process, between the agent and the browser. It
+# accepts one agent at a time, keeps the node list so a browser that connects
+# late still gets the whole map, and forwards every message to browsers as
+# server-sent events.
+
+const ASSETS = joinpath(dirname(@__DIR__), "assets")
+
+mutable struct Hub
+    lock::ReentrantLock
+    maplines::Vector{String}          # "hello" and "nodes" messages, replayed to new browsers
+    # Each browser has its own queue and writer task, so a slow or frozen tab
+    # can't hold up reading from the agent.
+    clients::Dict{TCPSocket,Channel{String}}
+end
+Hub() = Hub(ReentrantLock(), String[], Dict{TCPSocket,Channel{String}}())
+
+const QUEUE = 2000
+
+function add_client(hub::Hub, c::TCPSocket)
+    ch = Channel{String}(QUEUE)
+    @lock hub.lock begin
+        put!(ch, "{\"t\":\"reset\"}")
+        foreach(l -> put!(ch, l), hub.maplines)
+        hub.clients[c] = ch
+    end
+    errormonitor(@async try
+        for line in ch
+            write(c, "data: ", line, "\n\n")
+        end
+    catch
+    finally
+        @lock hub.lock delete!(hub.clients, c)
+        close(c)
+    end)
+end
+
+function broadcast_line(hub::Hub, line::String)
+    @lock hub.lock begin
+        (startswith(line, "{\"t\":\"nodes\"") || startswith(line, "{\"t\":\"hello\"")) && push!(hub.maplines, line)
+        for ch in values(hub.clients)
+            # A browser that falls this far behind is dropped.
+            Base.n_avail(ch) >= QUEUE - 1 ? close(ch) : put!(ch, line)
+        end
+    end
+end
+
+function reset_map(hub::Hub)
+    @lock hub.lock empty!(hub.maplines)
+    broadcast_line(hub, "{\"t\":\"reset\"}")
+end
+
+function handle_agent(hub::Hub, sock, rec)
+    @info "LiveCodeMap: agent connected"
+    reset_map(hub)
+    try
+        while !eof(sock)
+            line = readline(sock)
+            isempty(line) && continue
+            rec === nothing || println(rec, line)
+            broadcast_line(hub, line)
+        end
+    catch err
+        err isa Base.IOError || @warn "LiveCodeMap: agent stream failed" exception = err
+    finally
+        rec === nothing || flush(rec)
+        @info "LiveCodeMap: agent disconnected"
+    end
+end
+
+function replay(hub::Hub, file)
+    while true
+        reset_map(hub)
+        for line in eachline(file)
+            if startswith(line, "{\"t\":\"tick\"")
+                m = match(r"\"dt\":([0-9.eE+-]+)", line)
+                sleep(m === nothing ? 0.05 : parse(Float64, m[1]))
+            elseif startswith(line, "{\"t\":\"reset\"")
+                continue
+            end
+            broadcast_line(hub, line)
+        end
+        sleep(2)
+    end
+end
+
+function handle_http(hub::Hub, c)
+    try
+        req = readline(c)
+        while !isempty(readline(c)) end
+        path = split(req)[2]
+        if path == "/events"
+            write(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n")
+            add_client(hub, c)
+            return
+        end
+        body = read(joinpath(ASSETS, "index.html"))
+        write(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: $(length(body))\r\nConnection: close\r\n\r\n")
+        write(c, body)
+        close(c)
+    catch
+        close(c)
+    end
+end
+
+"""
+    LiveCodeMap.serve(; agent_port=7878, http_port=7879, record=nothing, replay=nothing)
+
+Run the LiveCodeMap server in this process until it is interrupted. Usually it is
+started for you by [`LiveCodeMap.start`](@ref), in a separate process. Run it
+yourself to keep one server across several watched sessions, to save the
+stream with `record` (JSON lines, appended), or to play a saved stream back
+with `replay`. Also available as `julia -m LiveCodeMap [--record FILE | --replay FILE]`.
+"""
+function serve(; agent_port::Integer=7878, http_port::Integer=7879, record=nothing, replay=nothing)
+    hub = Hub()
+    http = listen(Sockets.localhost, http_port)
+    errormonitor(@async while true
+        c = accept(http)
+        @async handle_http(hub, c)
+    end)
+    println("LiveCodeMap: open http://127.0.0.1:$http_port")
+    replay === nothing || return LiveCodeMap.replay(hub, replay)
+    agents = listen(Sockets.localhost, agent_port)
+    println("LiveCodeMap: waiting for an agent on port $agent_port")
+    rec = record === nothing ? nothing : open(record, "a")
+    try
+        while true
+            handle_agent(hub, accept(agents), rec)
+        end
+    finally
+        rec === nothing || close(rec)
+    end
+end
+
+function (@main)(args)
+    argval(name, default) = (i = findfirst(==(name), args); i === nothing ? default : args[i+1])
+    serve(; agent_port=parse(Int, argval("--agent-port", "7878")),
+            http_port=parse(Int, argval("--http-port", "7879")),
+            record=argval("--record", nothing), replay=argval("--replay", nothing))
+    return 0
+end

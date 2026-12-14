@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LiveCodeMap</title>
+<style>
+  /* Registered so the columns can slide open and shut. */
+  @property --left { syntax: "<length>"; inherits: true; initial-value: 270px; }
+  @property --right { syntax: "<length>"; inherits: true; initial-value: 270px; }
+  :root { color-scheme: dark; --left: 270px; --right: 270px; --tl: 132px;
+    transition: --left .28s ease, --right .28s ease; }
+  html, body { margin: 0; height: 100%; background: #0b0d10; color: #c9d1d9;
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+  #wrap { position: absolute; top: 0; left: var(--left); right: var(--right); bottom: var(--tl); cursor: crosshair; }
+  #tlwrap { position: absolute; left: var(--left); right: var(--right); bottom: 0; height: var(--tl);
+    border-top: 1px solid #222831; background: #0d1014; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* Left: what is running. Right: what is compiling. */
+  .side { position: absolute; top: 0; bottom: 0; box-sizing: border-box; padding: 8px 12px; background: #0f1216;
+    overflow: hidden; display: flex; flex-direction: column; }
+  #side { left: 0; width: var(--left); border-right: 1px solid #222831; }
+  #rside { right: 0; width: var(--right); border-left: 1px solid #222831; }
+  /* A collapsed column is a strip with its name, which opens it again. */
+  .side.closed { padding: 8px 0; cursor: pointer; }
+  /* Fixed width, so the text is clipped rather than re-wrapped while a column slides. */
+  .side > :not(.fold) { transition: opacity .15s; width: 246px; flex-shrink: 0; }
+  .side > .sec { flex-shrink: 1; }
+  .side.closed > :not(.fold) { opacity: 0; visibility: hidden; pointer-events: none; }
+  .fold { position: absolute; top: 6px; right: 3px; z-index: 2; background: none; border: 0; color: #7d8590;
+    font: inherit; cursor: pointer; padding: 0 3px; }
+  .fold:hover { color: #e6edf3; }
+  .side.closed .fold { position: static; writing-mode: vertical-rl; margin: 0 auto; }
+  #rside { transition: background-color .4s, box-shadow .4s; }
+  #rside.closed.busy .fold { color: #e6edf3; }
+  /* The lists share the panel's height: each shrinks with its length and fades where it is cut off. */
+  .sec { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 2.6em; }
+  .sec > h2 { flex: none; }
+  .list { min-height: 0; overflow: hidden; }
+  /* The stack keeps its innermost frames, at the bottom, when cut off. */
+  #stack { display: flex; flex-direction: column; justify-content: flex-end; }
+  #stack > * { flex: none; }
+  /* When space runs short, the long methods list gives way first and the compile lists last. */
+  .sec.s-stack { flex-shrink: 2; } .sec.s-hot { flex-shrink: 5; } .sec.comp { flex-shrink: 1; }
+  .sec.s-trig { flex-shrink: 1; }
+  #stack.clipped { mask-image: linear-gradient(to top, #000 75%, transparent); -webkit-mask-image: linear-gradient(to top, #000 75%, transparent); }
+  .sec h2 { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
+  .sec h2 .r { text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+  .list.clipped:not(#stack) { mask-image: linear-gradient(to bottom, #000 75%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+  #cats { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
+  #cats .cat { position: relative; overflow: hidden; white-space: nowrap; }
+  #cats .cat .bar { position: absolute; inset: auto auto 0 0; height: 2px; }
+  #toolbar { position: absolute; left: 8px; top: 6px; display: flex; gap: 6px; align-items: center; z-index: 4;
+    background: #0f1216e6; border: 1px solid #222831; border-radius: 6px; padding: 3px 6px; }
+  #toolbar .seg { margin: 0; }
+  #toolbar .seg button { flex: none; padding: 2px 7px; }
+  #toolbar label { margin: 0; white-space: nowrap; color: #7d8590; }
+  #toolbar input[type=range] { width: 80px; }
+  h1 { font-size: 13px; margin: 0 0 4px; color: #e6edf3; }
+  h2 { font-size: 11px; margin: 9px 0 3px; color: #7d8590; font-weight: normal; text-transform: uppercase; letter-spacing: .06em; }
+  .row { display: flex; justify-content: space-between; gap: 8px; }
+  .muted { color: #7d8590; }
+  label { display: block; margin: 6px 0 2px; }
+  input[type=range] { width: 100%; }
+  .seg { display: flex; gap: 4px; margin-top: 4px; }
+  .seg button { flex: 1; background: #161b22; color: #c9d1d9; border: 1px solid #30363d;
+    border-radius: 4px; padding: 3px 0; font: inherit; cursor: pointer; }
+  .seg button.on { background: #1f6feb33; border-color: #1f6feb; color: #e6edf3; }
+  .cat { display: flex; align-items: center; gap: 6px; padding: 1px 4px; border-radius: 3px; cursor: pointer; user-select: none; }
+  .cat:hover { background: #ffffff10; }
+  .cat.off { opacity: .35; }
+  .cat .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  .cat .pct { margin-left: auto; color: #e6edf3; }
+  .hot, .stk { position: relative; padding: 1px 4px; margin: 1px 0; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; cursor: pointer; border-radius: 3px; }
+  .hot:hover, .stk:hover { background: #ffffff10; }
+  .hot .bar { position: absolute; inset: 0 auto 0 0; z-index: 0; opacity: .22; }
+  .hot span, .stk span { position: relative; z-index: 1; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; }
+  .stk { padding-left: calc(4px + var(--d) * 6px); }
+  #tip { position: absolute; pointer-events: none; background: #161b22f2; border: 1px solid #30363d;
+    border-radius: 4px; padding: 6px 8px; display: none; max-width: 460px; z-index: 5; }
+  #tip b { color: #e6edf3; }
+  #scope { color: #58a6ff; text-decoration: none; }
+  #status.ok { color: #3fb950; } #status.bad { color: #f85149; }
+  #help { position: absolute; left: 8px; bottom: 6px; color: #7d8590; pointer-events: none; font-size: 11px;
+    text-shadow: 0 0 4px #000; }
+  #filter { position: absolute; right: 8px; top: 6px; background: #1f6feb; color: #fff; padding: 2px 8px;
+    border-radius: 10px; display: none; cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="toolbar">
+    <label title="how long heat lingers (half-life)">linger <input id="hl" type="range" min="0.05" max="3" step="0.05" value="0.5"> <span id="hlv"></span></label>
+    <div class="seg" id="mode">
+      <button data-v="self" class="on" title="time spent in the method itself">self</button>
+      <button data-v="incl" title="time in the method and everything it calls">inclusive</button>
+    </div>
+    <div class="seg" id="opts">
+      <button data-v="edges" class="on" title="draw calls between methods">calls</button>
+      <button data-v="trail" class="on" title="brighten methods that have run">ever run</button>
+      <button data-v="comp" class="on" title="ring each method as it is compiled">compiles</button>
+      <button data-v="hold" title="stop fading: show the average since you pressed it">hold</button>
+      <button data-v="pause" title="freeze the map; the timeline keeps going">pause</button>
+    </div>
+  </div>
+  <canvas id="base"></canvas>
+  <canvas id="heat"></canvas>
+  <div id="tip"></div>
+  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause</div>
+  <div id="filter"></div>
+</div>
+<div id="tlwrap"><canvas id="tl"></canvas></div>
+<div id="side" class="side">
+  <button class="fold" id="lfold" title="hide this column">‹</button>
+  <div class="row" style="padding-right:12px"><h1>LiveCodeMap</h1><span id="status" class="bad">waiting for data</span></div>
+  <div class="muted" id="stats"></div>
+  <div id="info" class="muted"></div>
+
+  <h2>Last second, <a id="scope" href="#" title="switch between the main thread and all threads">main thread</a></h2>
+  <div id="cats"></div>
+
+  <div class="sec s-stack"><h2><span>Hottest stack</span><span id="stackpct" class="r"></span></h2>
+  <div id="stack" class="list muted">nothing running</div></div>
+
+  <div class="sec s-hot"><h2>Hottest methods</h2>
+  <div id="hot" class="list"></div></div>
+
+</div>
+<div id="rside" class="side">
+  <button class="fold" id="rfold" title="hide this column">›</button>
+  <div class="sec comp"><h2 style="padding-right:12px"><span>Compiled, <span id="compwin">10 s</span></span><span id="compsum" class="r"></span></h2>
+  <div id="comp" class="list"></div></div>
+  <div class="sec s-trig"><h2 title="the call that made Julia infer and compile, with everything compiled because of it">Compile triggers</h2>
+  <div id="trig" class="list"></div></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const baseC = $("base"), heatC = $("heat"), tlC = $("tl");
+const bctx = baseC.getContext("2d"), hctx = heatC.getContext("2d"), tctx = tlC.getContext("2d");
+const glow = document.createElement("canvas"), gctx = glow.getContext("2d");
+const gridC = document.createElement("canvas"), grctx = gridC.getContext("2d");  // one pixel per cell
+const DPR = () => devicePixelRatio || 1;
+
+// ---- categories, in the agent's CAT_* order
+const CATS = [
+  { name: "running code", short: "run", rgb: [255, 150, 50] },
+  { name: "type inference", short: "infer", rgb: [180, 130, 255] },
+  { name: "codegen + LLVM", short: "codegen", rgb: [70, 180, 255] },
+  { name: "garbage collection", short: "gc", rgb: [80, 220, 110] },
+  { name: "package loading", short: "load", rgb: [255, 90, 170] },
+  { name: "parsing + lowering", short: "lower", rgb: [240, 220, 80] },
+  { name: "waiting (blocked)", short: "wait", rgb: [130, 140, 155] },
+];
+const WAIT = 6;
+const NC = CATS.length;
+const css = (rgb, a = 1) => `rgba(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0},${a})`;
+
+// ---- state
+let nodes = new Map();           // id -> node
+let batches = [];                // node batches in arrival order, to redo the layout
+let regions = new Map();         // top -> {name, hue, chunks:[{start,len,used}], count}
+let curve = null, cap = 0, gridW = 0, gridH = 0, cellNode = null, aspect = 0, nextSlot = 0;
+let fileLabels = [], borders = null;
+let hello = null;
+let edgeHeat = new Map();        // "a,b" -> heat
+let active = new Set();          // nodes with heat
+let nSeen = 0, needBase = true, pinned = null, hover = null;
+let opts = { mode: "self", edges: true, trail: true, comp: true, pause: false, hold: false };
+// Compile events: per tick, [node, specializations, inference ms, LLVM ms], kept for the side panel and timeline.
+let compHist = [];               // {t, list}
+let rings = new Map();           // node -> {t, inf, cg}: methods to ring on the map
+// Compile triggers: the call that entered inference, and what it caused to be compiled.
+let trigDefs = new Map();        // trigger -> {where, stack: node ids, innermost first}
+let trigHist = [];               // {t, list: [[trigger, entrances, specializations, inference ms, LLVM ms, [nodes]], ...]}
+let focusTrigger = null;
+const COMPWIN = 10, RINGLIFE = 2;
+let catOn = CATS.map((c, i) => i !== WAIT);
+let scope = "main";             // "Doing now": main thread or all threads
+let stacks = new Map();          // stack key -> {ids, cat, heat}, real stacks from the agent
+let threadFilter = null;
+let halflife = 0.5, tickDt = 0.05, sampleRate = 0;
+let view = { s: 1, ox: 0, oy: 0 };
+const history = [];              // per tick: {t, dt, cats, threads: Map tid -> per-category counts}
+let clock = 0;
+
+function hue(s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; return h % 360; }
+function basename(p) { const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")); return p.slice(i + 1); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+// ---- layout
+// Cells follow a generalized Hilbert curve over a grid with the map's aspect
+// ratio, so cells close on the curve are close on screen. Each module gets
+// runs of the curve in load order, with room to grow, so a method keeps its
+// place while more code loads. Only running out of room redoes the layout.
+function gilbert(width, height) {
+  const out = new Int32Array(width * height * 2); let k = 0;
+  const sgn = Math.sign;
+  function gen(x, y, ax, ay, bx, by) {
+    const w = Math.abs(ax + ay), h = Math.abs(bx + by);
+    const dax = sgn(ax), day = sgn(ay), dbx = sgn(bx), dby = sgn(by);
+    if (h === 1) { for (let i = 0; i < w; i++) { out[k++] = x; out[k++] = y; x += dax; y += day; } return; }
+    if (w === 1) { for (let i = 0; i < h; i++) { out[k++] = x; out[k++] = y; x += dbx; y += dby; } return; }
+    let ax2 = Math.floor(ax / 2), ay2 = Math.floor(ay / 2), bx2 = Math.floor(bx / 2), by2 = Math.floor(by / 2);
+    const w2 = Math.abs(ax2 + ay2), h2 = Math.abs(bx2 + by2);
+    if (2 * w > 3 * h) {
+      if ((w2 % 2) && w > 2) { ax2 += dax; ay2 += day; }
+      gen(x, y, ax2, ay2, bx, by);
+      gen(x + ax2, y + ay2, ax - ax2, ay - ay2, bx, by);
+    } else {
+      if ((h2 % 2) && h > 2) { bx2 += dbx; by2 += dby; }
+      gen(x, y, bx2, by2, ax2, ay2);
+      gen(x + bx2, y + by2, ax, ay, bx - bx2, by - by2);
+      gen(x + (ax - dax) + (bx2 - dbx), y + (ay - day) + (by2 - dby), -bx2, -by2, -(ax - ax2), -(ay - ay2));
+    }
+  }
+  if (width >= height) gen(0, 0, width, 0, 0, height); else gen(0, 0, 0, width, height, 0);
+  return out;
+}
+
+function setupGrid(n) {
+  if (!aspect) { const r = $("wrap").getBoundingClientRect(); aspect = Math.max(0.5, r.width / Math.max(r.height, 1)); }
+  const want = Math.max(4096, Math.ceil(n * 2.2));
+  gridH = Math.ceil(Math.sqrt(want / aspect)); gridW = Math.ceil(gridH * aspect);
+  cap = gridW * gridH;
+  curve = gilbert(gridW, gridH);
+  cellNode = new Int32Array(cap);
+  regions = new Map(); nextSlot = 0;
+}
+
+function allocate(top, count) {
+  let r = regions.get(top);
+  if (!r) { r = { name: top, hue: hue(top), chunks: [], count: 0 }; regions.set(top, r); }
+  // Leave room for the module to grow: new methods, or native functions as they are first sampled.
+  const need = Math.max(64, Math.ceil(count * 1.2), Math.ceil(r.count * 0.5));
+  if (nextSlot + need > cap) return null;
+  r.chunks.push({ start: nextSlot, len: need, used: 0 });
+  nextSlot += need; grew = true;
+  return r;
+}
+
+function place(batch) {
+  const byTop = new Map();
+  for (const n of batch) { let a = byTop.get(n.top); if (!a) byTop.set(n.top, a = []); a.push(n); }
+  for (const [top, ns] of byTop) {
+    let r = regions.get(top), i = 0;
+    while (i < ns.length) {
+      let ch = r && r.chunks[r.chunks.length - 1];
+      if (!ch || ch.used >= ch.len) { r = allocate(top, ns.length - i); if (!r) return false; ch = r.chunks[r.chunks.length - 1]; }
+      while (i < ns.length && ch.used < ch.len) {
+        const n = ns[i++], slot = ch.start + ch.used++;
+        n.cx = curve[2 * slot]; n.cy = curve[2 * slot + 1]; n.placed = true;
+        cellNode[n.cy * gridW + n.cx] = n.id; r.count++;
+      }
+    }
+  }
+  return true;
+}
+
+function relayout() {
+  for (let size = nodes.size; ; size *= 2) {
+    setupGrid(size);
+    for (const n of nodes.values()) n.placed = false;
+    if (batches.every(place)) break;
+  }
+  finishLayout();
+}
+
+let grew = false;
+function addBatch(batch) {
+  batches.push(batch);
+  grew = false;
+  if (!curve || !place(batch)) { relayout(); return; }
+  if (grew) { finishLayout(); return; }
+  for (const n of batch) paintCell(n);   // new methods in room already drawn
+  placeLabels(); needBase = true;
+}
+
+function placeLabels() {
+  const fileAcc = new Map();
+  for (const r of regions.values()) { r.sx = 0; r.sy = 0; r.n = 0; }
+  for (const n of nodes.values()) {
+    if (!n.placed) continue;
+    const r = regions.get(n.top); r.sx += n.cx; r.sy += n.cy; r.n++;
+    const k = n.top + "\0" + n.file;
+    let f = fileAcc.get(k); if (!f) fileAcc.set(k, f = { name: basename(n.file) || n.file, sx: 0, sy: 0, n: 0, top: n.top });
+    f.sx += n.cx; f.sy += n.cy; f.n++;
+  }
+  // A region's label goes on its largest run, since later runs can sit inside other regions.
+  for (const r of regions.values()) {
+    const ch = r.chunks.reduce((a, b) => (b.used > a.used ? b : a));
+    let sx = 0, sy = 0;
+    for (let k = ch.start; k < ch.start + Math.max(ch.used, 1); k++) { sx += curve[2 * k]; sy += curve[2 * k + 1]; }
+    r.cx = sx / Math.max(ch.used, 1); r.cy = sy / Math.max(ch.used, 1);
+  }
+  fileLabels = [...fileAcc.values()].filter(f => f.n >= 4).map(f => ({ ...f, x: f.sx / f.n, y: f.sy / f.n }));
+}
+
+function finishLayout() {
+  placeLabels();
+  // Lines between cells that belong to different modules, including their free room.
+  const owner = new Int32Array(cap).fill(-1), list = [...regions.values()];
+  list.forEach((r, t) => { for (const ch of r.chunks) for (let s = ch.start; s < ch.start + ch.len; s++) owner[curve[2 * s + 1] * gridW + curve[2 * s]] = t; });
+  const p = new Path2D();
+  for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++) {
+    const o = owner[y * gridW + x];
+    if (x + 1 < gridW && owner[y * gridW + x + 1] !== o) { p.moveTo(x + 1, y); p.lineTo(x + 1, y + 1); }
+    if (y + 1 < gridH && owner[(y + 1) * gridW + x] !== o) { p.moveTo(x, y + 1); p.lineTo(x + 1, y + 1); }
+  }
+  borders = p;
+  // The grid image: free room, methods that have not run, methods that have.
+  gridC.width = gridW; gridC.height = gridH;
+  grctx.fillStyle = "#0b0d10"; grctx.fillRect(0, 0, gridW, gridH);
+  list.forEach((r, t) => {
+    grctx.fillStyle = `hsl(${r.hue} 25% 9%)`;
+    for (const ch of r.chunks) for (let s = ch.start; s < ch.start + ch.len; s++) grctx.fillRect(curve[2 * s], curve[2 * s + 1], 1, 1);
+  });
+  for (const n of nodes.values()) if (n.placed) paintCell(n);
+  needBase = true;
+}
+function paintCell(n) {
+  const h = regions.get(n.top).hue;
+  grctx.fillStyle = n.seen && opts.trail && n.kind !== 1 ? `hsl(${h} 45% 34%)` : `hsl(${h} 28% 17%)`;
+  grctx.fillRect(n.cx, n.cy, 1, 1);
+}
+
+// ---- geometry: screen = origin + cell * cellPx
+function fit() { return Math.min(baseC.width / gridW, baseC.height / gridH); }
+function cellPx() { return fit() * view.s; }
+function originX() { return (baseC.width - gridW * fit()) / 2 + view.ox; }
+function originY() { return (baseC.height - gridH * fit()) / 2 + view.oy; }
+
+function drawBase() {
+  needBase = false;
+  bctx.setTransform(1, 0, 0, 1, 0, 0);
+  bctx.fillStyle = "#0b0d10"; bctx.fillRect(0, 0, baseC.width, baseC.height);
+  if (!curve) return;
+  const c = cellPx(), x0 = originX(), y0 = originY();
+  bctx.imageSmoothingEnabled = false;
+  bctx.drawImage(gridC, x0, y0, gridW * c, gridH * c);
+  bctx.save(); bctx.translate(x0, y0); bctx.scale(c, c);
+  bctx.strokeStyle = "rgba(200,210,230,0.35)"; bctx.lineWidth = Math.max(1, DPR()) / c;
+  bctx.stroke(borders);
+  if (c > 6 * DPR()) {   // cell outlines once zoomed in
+    bctx.strokeStyle = "rgba(0,0,0,0.5)"; bctx.lineWidth = 1 / c; bctx.beginPath();
+    for (let x = 0; x <= gridW; x++) { bctx.moveTo(x, 0); bctx.lineTo(x, gridH); }
+    for (let y = 0; y <= gridH; y++) { bctx.moveTo(0, y); bctx.lineTo(gridW, y); }
+    bctx.stroke();
+  }
+  bctx.restore();
+}
+
+// ---- data
+function onMessage(m) {
+  if (m.t === "reset") {
+    nodes = new Map(); batches = []; regions = new Map(); curve = null; edgeHeat = new Map(); active = new Set();
+    nSeen = 0; pinned = null; history.length = 0; needBase = true; hello = null; aspect = 0; clock = 0; stacks = new Map();
+    compHist = []; rings = new Map(); trigDefs = new Map(); trigHist = []; focusTrigger = null; return;
+  }
+  if (m.t === "hello") { hello = m; return; }
+  if (m.t === "nodes") {
+    const batch = [];
+    for (const [id, kind, top, mod, file, line, name] of m.nodes) {
+      const n = { id, kind, top, mod, file, line, name, self: new Float32Array(NC), incl: new Float32Array(NC), seen: false, placed: false };
+      nodes.set(id, n); batch.push(n);
+    }
+    addBatch(batch); return;
+  }
+  if (m.t !== "tick") return;
+  tickDt = m.dt || tickDt; clock += tickDt;
+  sampleRate = 0.8 * sampleRate + 0.2 * (m.n / tickDt);
+  // Counts become a share of one thread's time, so one stray sample in a quiet tick stays dim.
+  const per = tickDt / ((hello && hello.delay) || 0.001);
+  const h = { t: clock, dt: tickDt, cats: new Float32Array(NC), threads: new Map() };
+  const s = m.self, inc = m.incl, live = !opts.pause;
+  // Heat decays with the data's own clock, so a hidden tab or a replay behaves the same.
+  if (live && opts.hold) holdTicks++;
+  if (live && !opts.hold) {
+    const decay = Math.exp(-Math.LN2 * tickDt / halflife);
+    for (const n of active) {
+      let any = 0;
+      for (let k = 0; k < NC; k++) { n.self[k] *= decay; n.incl[k] *= decay; any += n.incl[k]; }
+      if (any * (1 - decay) < 1e-4) { active.delete(n); n.self.fill(0); n.incl.fill(0); }
+    }
+    for (const [k, e] of edgeHeat) { const v = e * decay; if (v * (1 - decay) < 5e-4) edgeHeat.delete(k); else edgeHeat.set(k, v); }
+    for (const [k, st] of stacks) { st.heat *= decay; if (st.heat * (1 - decay) < 1e-5) stacks.delete(k); }
+  }
+  for (let i = 0; i < s.length; i += 4) {
+    const id = s[i], tid = s[i + 1], cat = s[i + 2], c = s[i + 3];
+    h.cats[cat] += c;
+    let tc = h.threads.get(tid); if (!tc) h.threads.set(tid, tc = new Float32Array(NC)); tc[cat] += c;
+    if (!live || (threadFilter !== null && tid !== threadFilter)) continue;
+    const nd = nodes.get(id); if (!nd) continue;
+    nd.self[cat] += c / per; active.add(nd);
+  }
+  history.push(h);
+  while (history.length && clock - history[0].t > 60) history.shift();
+  const cl = m.compiles || [];
+  h.inf = 0; h.cg = 0;
+  for (let i = 0; i < cl.length; i += 4) { h.inf += cl[i + 2]; h.cg += cl[i + 3]; }
+  if (live && cl.length) {
+    compHist.push({ t: clock, list: cl });
+    for (let i = 0; i < cl.length; i += 4) {
+      const r = rings.get(cl[i]) || { inf: 0, cg: 0 };
+      r.t = clock; r.inf += cl[i + 2]; r.cg += cl[i + 3];
+      rings.set(cl[i], r);
+    }
+  }
+  for (const [k, where, stack] of m.newtriggers || []) trigDefs.set(k, { where, stack });
+  if (live && m.triggers && m.triggers.length) trigHist.push({ t: clock, list: m.triggers });
+  // In hold mode the lists cover everything since hold began.
+  while (compHist.length && !opts.hold && clock - compHist[0].t > COMPWIN) compHist.shift();
+  while (trigHist.length && !opts.hold && clock - trigHist[0].t > COMPWIN) trigHist.shift();
+  for (const [id, r] of rings) if (clock - r.t > RINGLIFE) rings.delete(id);
+  for (let i = 0; i < inc.length; i += 4) {
+    const nd = nodes.get(inc[i]); if (!nd) continue;
+    if (!nd.seen) { nd.seen = true; nSeen++; if (nd.placed && opts.trail && nd.kind !== 1) { paintCell(nd); needBase = true; } }
+    if (!live || (threadFilter !== null && inc[i + 1] !== threadFilter)) continue;
+    nd.incl[inc[i + 2]] += inc[i + 3] / per; active.add(nd);
+  }
+  if (!live) return;
+  for (let i = 0; i < m.edges.length; i += 3) {
+    const k = m.edges[i] + "," + m.edges[i + 1];
+    edgeHeat.set(k, (edgeHeat.get(k) || 0) + m.edges[i + 2] / per);
+  }
+  for (const [c, cat, tid, ids] of m.stacks || []) {
+    if (threadFilter !== null && tid !== threadFilter) continue;
+    const k = tid + ":" + ids.join(",");
+    let st = stacks.get(k); if (!st) stacks.set(k, st = { ids, cat, tid, heat: 0 });
+    st.heat += c / per;
+  }
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onopen = () => { $("status").textContent = "connected"; $("status").className = "ok"; };
+  es.onerror = () => { $("status").textContent = "disconnected"; $("status").className = "bad"; };
+  es.onmessage = (e) => onMessage(JSON.parse(e.data));
+}
+
+// ---- heat
+// Heat is a decayed sum of per-tick sample shares; share() turns it back into
+// the share of samples over roughly the last half-life.
+// In "hold" mode nothing decays, and the share is the average since hold began.
+let holdTicks = 0;
+function share(h) { return opts.hold ? h / Math.max(holdTicks, 1) : h * (1 - Math.exp(-Math.LN2 * tickDt / halflife)); }
+const intensity = (s) => Math.min(1, Math.log1p(300 * s) / Math.log1p(300));
+function heatOf(n, key) { const a = n[key]; let t = 0; for (let c = 0; c < NC; c++) if (catOn[c]) t += a[c]; return t; }
+function heatColor(n, key, v) {
+  const a = n[key]; let r = 0, g = 0, b = 0, t = 0;
+  for (let c = 0; c < NC; c++) if (catOn[c] && a[c] > 0) { r += a[c] * CATS[c].rgb[0]; g += a[c] * CATS[c].rgb[1]; b += a[c] * CATS[c].rgb[2]; t += a[c]; }
+  r /= t; g /= t; b /= t;
+  // from dim to full category colour, then towards white at the top of the scale
+  const k = Math.min(1, 0.25 + v * 1.1), w = Math.max(0, v - 0.65) / 0.35 * 0.75;
+  return [r * k + (255 - r * k) * w, g * k + (255 - g * k) * w, b * k + (255 - b * k) * w];
+}
+
+// ---- rendering
+let lastFrame = performance.now(), lastSide = 0, sideHover = false;
+function frame(now) {
+  const dt = Math.min(0.25, (now - lastFrame) / 1000); lastFrame = now;
+  // Follow the map's size as columns slide or the window changes.
+  { const r = wrap.getBoundingClientRect(), d = DPR();
+    if (Math.round(r.width * d) !== heatC.width || Math.round(r.height * d) !== heatC.height) resize(); }
+  if (needBase) drawBase();
+  const W = heatC.width, H = heatC.height, d = DPR();
+  hctx.clearRect(0, 0, W, H);
+  gctx.clearRect(0, 0, glow.width, glow.height);
+  const key = opts.mode, hot = [];
+  if (curve) {
+    const c = cellPx(), x0 = originX(), y0 = originY();
+    for (const n of active) {
+      const s = share(heatOf(n, key));
+      if (s < 0.002 || !n.placed) continue;
+      hot.push(n);
+      const v = intensity(s), col = heatColor(n, key, v);
+      const px = x0 + n.cx * c, py = y0 + n.cy * c, m = Math.max(c, 3 * d);
+      hctx.fillStyle = css(col);
+      hctx.fillRect(px + (c - m) / 2, py + (c - m) / 2, m, m);
+      const g = (6 + 30 * v) * d + c;
+      gctx.globalAlpha = 0.3 + 0.7 * v; gctx.fillStyle = css(col);
+      gctx.fillRect(px + c / 2 - g / 2, py + c / 2 - g / 2, g, g);
+    }
+    gctx.globalAlpha = 1;
+    hctx.save(); hctx.globalCompositeOperation = "lighter"; hctx.filter = `blur(${10 * d}px)`;
+    hctx.drawImage(glow, 0, 0); hctx.drawImage(glow, 0, 0); hctx.restore();
+
+    // Calls are drawn when enabled; those of the hovered or pinned method always stand out.
+    const focus = hover || pinned;
+    hctx.lineCap = "round";
+    for (const [k, e] of edgeHeat) {
+      const s = share(e);
+      const i = k.indexOf(","), a = +k.slice(0, i), b = +k.slice(i + 1);
+      const isFocus = focus && (a === focus.id || b === focus.id);
+      if (!(opts.edges && s >= 0.01) && !isFocus) continue;
+      const na = nodes.get(a), nb = nodes.get(b);
+      if (!na || !nb || !na.placed || !nb.placed) continue;
+      const ax = x0 + (na.cx + .5) * c, ay = y0 + (na.cy + .5) * c, bx = x0 + (nb.cx + .5) * c, by = y0 + (nb.cy + .5) * c;
+      const mx = (ax + bx) / 2 - (by - ay) * 0.15, my = (ay + by) / 2 + (bx - ax) * 0.15;
+      const v = intensity(s);
+      hctx.strokeStyle = isFocus ? `rgba(255,255,255,${0.35 + 0.6 * v})` : `rgba(140,200,255,${0.06 + 0.4 * v})`;
+      hctx.lineWidth = (isFocus ? 1.2 + 2 * v : 0.5 + 1.2 * v) * d;
+      hctx.beginPath(); hctx.moveTo(ax, ay); hctx.quadraticCurveTo(mx, my, bx, by); hctx.stroke();
+    }
+    if (opts.comp) drawRings(c, x0, y0);
+    drawTriggerLinks(c, x0, y0);
+    drawLabels(c, x0, y0);
+    for (const n of [pinned, hover]) if (n && n.placed) {
+      const m = Math.max(c, 6 * d) + 6 * d;
+      hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
+      hctx.strokeRect(x0 + (n.cx + .5) * c - m / 2, y0 + (n.cy + .5) * c - m / 2, m, m);
+    }
+  }
+  drawTimeline();
+  if (now - lastSide > 250 && !sideHover) { lastSide = now; drawSide(hot); }
+  requestAnimationFrame(frame);
+}
+
+// A ring that shrinks and fades marks each method just compiled. Its size
+// grows with the compile time; its colour says whether inference or LLVM took longer.
+function drawRings(c, x0, y0) {
+  const d = DPR();
+  hctx.lineWidth = 1.5 * d;
+  for (const [id, r] of rings) {
+    const n = nodes.get(id); if (!n || !n.placed) continue;
+    const age = (clock - r.t) / RINGLIFE; if (age >= 1) continue;
+    const ms = r.inf + r.cg;
+    const rad = (3 + 5 * Math.log1p(ms)) * d * (1 - 0.5 * age) + c / 2;
+    const col = r.cg > r.inf ? CATS[2].rgb : CATS[1].rgb;
+    hctx.strokeStyle = css(col.map(v => v + (255 - v) * 0.4), 0.9 * (1 - age));
+    hctx.beginPath(); hctx.arc(x0 + (n.cx + .5) * c, y0 + (n.cy + .5) * c, rad, 0, 2 * Math.PI); hctx.stroke();
+  }
+}
+
+// Triggers summed over the window: trigger -> {n, specs, inf, cg, nodes: Set}.
+function triggerTotals() {
+  const by = new Map();
+  for (const { list } of trigHist) for (const [k, ne, ns, inf, cg, ids] of list) {
+    let e = by.get(k); if (!e) by.set(k, e = { n: 0, specs: 0, inf: 0, cg: 0, nodes: new Set() });
+    e.n += ne; e.specs += ns; e.inf += inf; e.cg += cg;
+    for (const id of ids) e.nodes.add(id);
+  }
+  return by;
+}
+// With a trigger in focus, or a method that is a trigger or was compiled,
+// draw dashed lines from each trigger to what it caused to be compiled.
+function drawTriggerLinks(c, x0, y0) {
+  const node = hover || pinned;
+  if (focusTrigger === null && !node) return;
+  const d = DPR(), links = [];
+  for (const [k, e] of triggerTotals()) {
+    const def = trigDefs.get(k); if (!def || !def.stack.length) continue;
+    const from = nodes.get(def.stack[0]); if (!from || !from.placed) continue;
+    const all = focusTrigger === k || (focusTrigger === null && node.id === from.id);
+    for (const id of e.nodes) if (all || (focusTrigger === null && id === node.id)) links.push([from, nodes.get(id)]);
+  }
+  hctx.save(); hctx.setLineDash([4 * d, 3 * d]); hctx.lineWidth = 1.2 * d;
+  hctx.strokeStyle = "rgba(230,215,255,0.85)";
+  for (const [a, b] of links) {
+    if (!b || !b.placed || a === b) continue;
+    const ax = x0 + (a.cx + .5) * c, ay = y0 + (a.cy + .5) * c, bx = x0 + (b.cx + .5) * c, by = y0 + (b.cy + .5) * c;
+    const mx = (ax + bx) / 2 + (by - ay) * 0.2, my = (ay + by) / 2 - (bx - ax) * 0.2;
+    hctx.beginPath(); hctx.moveTo(ax, ay); hctx.quadraticCurveTo(mx, my, bx, by); hctx.stroke();
+  }
+  hctx.restore();
+}
+
+// Labels are drawn biggest first and skipped where they would overlap one already drawn.
+let placedLabels = [];
+function label(text, x, y, size, color) {
+  hctx.font = `${size}px ui-monospace, Menlo, monospace`;
+  const w = hctx.measureText(text).width / 2 + 2, h = size / 2 + 1;
+  for (const b of placedLabels) if (Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h) return;
+  placedLabels.push({ x, y, w, h });
+  hctx.lineWidth = 3 * DPR(); hctx.strokeStyle = "rgba(5,6,8,0.85)"; hctx.strokeText(text, x, y);
+  hctx.fillStyle = color; hctx.fillText(text, x, y);
+}
+function drawLabels(c, x0, y0) {
+  const d = DPR(), W = heatC.width, H = heatC.height;
+  hctx.textAlign = "center"; hctx.textBaseline = "middle"; hctx.lineJoin = "round";
+  placedLabels = [];
+  for (const r of [...regions.values()].sort((a, b) => b.n - a.n)) {
+    if (!r.n) continue;
+    const size = Math.max(9, Math.min(14, 0.7 * Math.sqrt(r.n) * c / d)) * d;
+    if (size < 10 * d && r.n < 30) continue;
+    label(r.name, x0 + (r.cx + .5) * c, y0 + (r.cy + .5) * c, size, `hsl(${r.hue} 55% 78% / 0.9)`);
+  }
+  if (c > 3.5 * d) for (const f of fileLabels) {   // file names once files are big enough to read
+    if (c * Math.sqrt(f.n) < 45 * d) continue;
+    const x = x0 + (f.x + .5) * c, y = y0 + (f.y + .5) * c;
+    if (x < -100 || y < -20 || x > W + 100 || y > H + 20) continue;
+    label(f.name, x, y, 9 * d, `hsl(${regions.get(f.top).hue} 25% 72% / 0.85)`);
+  }
+}
+
+// ---- timeline: thread time by category, then one lane per thread
+let lanes = [];
+function roleRank(t) {
+  if (!hello) return 9;
+  return t === hello.main ? 0 : hello.interactive.includes(t) ? 1 : hello.default.includes(t) ? 2 : 3;
+}
+function laneName(t) { if (t === "gc") return "gc"; return ["main", `i${t}`, `t${t}`, `gc${t}`, `t${t}`][roleRank(t)] || `t${t}`; }
+function drawTimeline() {
+  const W = tlC.width, H = tlC.height, d = DPR();
+  tctx.clearRect(0, 0, W, H);
+  if (!history.length || !hello) return;
+  const span = 60, now = clock, left = 38 * d, x = (t) => W - (now - t) / span * (W - left);
+  const delay = hello.delay || 0.001;
+  const topH = Math.round(H * 0.5), laneY = topH + 6 * d;
+  let ymax = 1;
+  for (const h of history) { let t = 0; for (let c = 0; c < NC; c++) t += h.cats[c]; ymax = Math.max(ymax, t / (h.dt / delay)); }
+  ymax = Math.ceil(ymax);
+  for (const h of history) {
+    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.dt / delay;
+    let y = topH;
+    for (let c = 0; c < NC; c++) {
+      const v = h.cats[c] / per; if (v <= 0) continue;
+      const hh = v / ymax * (topH - 14 * d);
+      tctx.fillStyle = css(CATS[c].rgb, catOn[c] ? 0.9 : 0.25); tctx.fillRect(x0, y - hh, x1 - x0 + 0.5, hh); y -= hh;
+    }
+  }
+  // Compile time reported per tick, in threads' worth like the area under it.
+  tctx.strokeStyle = "rgba(255,255,255,0.8)"; tctx.lineWidth = 1 * d; tctx.beginPath();
+  let started = false;
+  for (const h of history) {
+    const v = ((h.inf || 0) + (h.cg || 0)) / 1000 / h.dt;
+    const y = topH - Math.min(v, ymax) / ymax * (topH - 14 * d);
+    if (!started) { tctx.moveTo(x(h.t - h.dt), y); started = true; }
+    tctx.lineTo(x(h.t), y);
+  }
+  if (hello && hello.compiles) tctx.stroke();
+  tctx.fillStyle = "#7d8590"; tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`;
+  tctx.textBaseline = "top"; tctx.textAlign = "left";
+  tctx.fillText(`thread time by category, up to ${ymax} threads (grey: waiting; white line: compile time reported)`, 4 * d, 2 * d);
+  tctx.textAlign = "right"; tctx.fillText("now", W - 4 * d, 2 * d);
+  tctx.textAlign = "center"; tctx.fillText("−30 s", left + (W - left) / 2, 2 * d); tctx.textAlign = "left";
+  // GC threads share one lane.
+  const laneOf = (t) => roleRank(t) === 3 ? "gc" : t;
+  const tids = new Set(); for (const h of history) for (const t of h.threads.keys()) tids.add(laneOf(t));
+  lanes = [...tids].sort((a, b) => (a === "gc") - (b === "gc") || roleRank(a) - roleRank(b) || a - b);
+  const lh = Math.max(3 * d, Math.min(10 * d, (H - laneY - 2 * d) / Math.max(lanes.length, 1)));
+  lanes.forEach((tid, i) => {
+    const y = laneY + i * lh;
+    if (threadFilter === tid) { tctx.fillStyle = "#1f6feb44"; tctx.fillRect(0, y, W, lh); }
+    if (lh >= 7 * d) { tctx.fillStyle = threadFilter === tid ? "#e6edf3" : "#7d8590"; tctx.font = `${Math.min(10 * d, lh)}px ui-monospace, Menlo, monospace`; tctx.fillText(laneName(tid), 2 * d, y); }
+  });
+  for (const h of history) {
+    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.dt / delay;
+    const merged = new Map();
+    for (const [t, c] of h.threads) {
+      const k = laneOf(t); let m = merged.get(k);
+      if (!m) merged.set(k, m = new Float32Array(NC));
+      for (let j = 0; j < NC; j++) m[j] += c[j];
+    }
+    lanes.forEach((tid, i) => {
+      const tc = merged.get(tid); if (!tc) return;
+      let best = 0, tot = 0; for (let c = 0; c < NC; c++) { tot += tc[c]; if (tc[c] > tc[best]) best = c; }
+      tctx.fillStyle = css(CATS[best].rgb, Math.min(1, 0.15 + tot / per));
+      tctx.fillRect(x0, laneY + i * lh + 0.5, x1 - x0 + 0.5, lh - 1);
+    });
+  }
+  tlC.laneGeom = { laneY, lh };
+}
+
+// ---- side panel
+function recentCats(secs) {
+  const acc = new Float32Array(NC); let dt = 0;
+  const main = hello && hello.main;
+  for (let i = history.length - 1; i >= 0 && clock - history[i].t < secs; i--) {
+    const src = scope === "main" ? history[i].threads.get(main) : history[i].cats;
+    if (src) for (let c = 0; c < NC; c++) acc[c] += src[c];
+    dt += history[i].dt;
+  }
+  return { acc, dt };
+}
+// The most common whole stack recently, as sampled (outermost frame first).
+function hotStack() {
+  let best = null;
+  // Follow the thread in focus: the filtered thread, else the main thread unless "all threads" is chosen.
+  const want = threadFilter !== null ? threadFilter : scope === "main" && hello ? hello.main : null;
+  for (const st of stacks.values())
+    if (catOn[st.cat] && (want === null || st.tid === want) && (!best || st.heat > best.heat)) best = st;
+  if (!best) return { path: [], s: 0 };
+  return { path: best.ids.map(id => nodes.get(id)).filter(Boolean).reverse(), s: share(best.heat), cat: best.cat };
+}
+function nodeLabel(n) { return n.kind === 1 ? n.name : `${n.mod}.${n.name}`; }
+function dominant(n, key) { let b = 0; for (let c = 1; c < NC; c++) if (n[key][c] > n[key][b]) b = c; return b; }
+
+function triggerName(k) {
+  if (k === 0) return "not attributed";
+  const def = trigDefs.get(k);
+  if (!def || !def.stack.length) return "no Julia caller";
+  const n = nodes.get(def.stack[0]);
+  if (!n) return "?";
+  return n.kind === 2 ? `top-level code, ${def.where || basename(n.file)}` : `${nodeLabel(n)} ${basename(n.file)}${n.line ? ":" + n.line : ""}`;
+}
+function triggerTitle(k) {
+  if (k === 0) return "Inferred without a dispatch that asked for it, e.g. by precompile, code_typed or the compiler itself.";
+  const def = trigDefs.get(k);
+  if (!def || !def.stack.length) return "Called from the runtime with no Julia frame, e.g. a task starting or a finalizer.";
+  return "called from:\n" + def.stack.map(id => { const n = nodes.get(id); return n ? `${nodeLabel(n)}  ${basename(n.file)}${n.line ? ":" + n.line : ""}` : "?"; }).join("\n");
+}
+function triggersOf(id) {
+  const ks = new Map();
+  for (const { list } of trigHist) for (const [k, , , , , ids] of list) if (ids.includes(id)) ks.set(k, (ks.get(k) || 0) + 1);
+  return [...ks.keys()];
+}
+
+function compiledTip(id) {
+  let k = 0, inf = 0, cg = 0;
+  for (const { list } of compHist) for (let i = 0; i < list.length; i += 4)
+    if (list[i] === id) { k += list[i + 1]; inf += list[i + 2]; cg += list[i + 3]; }
+  if (!k) return "";
+  const by = triggersOf(id).map(t => esc(triggerName(t)));
+  return `<br>compiled ${k}× recently: ${inf.toFixed(1)} ms inference, ${cg.toFixed(1)} ms LLVM` +
+    (by.length ? `<br>triggered by ${by.slice(0, 3).join(", ")}${by.length > 3 ? ` and ${by.length - 3} more` : ""}` : "");
+}
+
+function drawCompiles() {
+  setColumns();
+  $("compwin").textContent = opts.hold ? "since hold" : `last ${COMPWIN} s`;
+  const by = new Map(); let n = 0, inf = 0, cg = 0;
+  for (const { list } of compHist) for (let i = 0; i < list.length; i += 4) {
+    let e = by.get(list[i]); if (!e) by.set(list[i], e = { n: 0, inf: 0, cg: 0 });
+    e.n += list[i + 1]; e.inf += list[i + 2]; e.cg += list[i + 3];
+    n += list[i + 1]; inf += list[i + 2]; cg += list[i + 3];
+  }
+  const ms = (v) => v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${v.toFixed(v < 10 ? 1 : 0)} ms`;
+  $("compsum").innerHTML = n ? `${n}, <span style="color:${css(CATS[1].rgb)}">${ms(inf)}</span> + ` +
+    `<span style="color:${css(CATS[2].rgb)}">${ms(cg)}</span>` : "none";
+  $("compsum").title = n ? `${n} specializations: ${ms(inf)} inference, ${ms(cg)} LLVM` : "";
+  const top = [...by].sort((a, b) => (b[1].inf + b[1].cg) - (a[1].inf + a[1].cg)).slice(0, 12);
+  const max = top.length ? top[0][1].inf + top[0][1].cg : 1;
+  $("comp").innerHTML = top.map(([id, e]) => {
+    const nd = nodes.get(id); if (!nd) return "";
+    const wi = 100 * e.inf / max, wc = 100 * e.cg / max;
+    return `<div class="hot" data-id="${id}" title="${esc(nd.mod)}.${esc(nd.name)}  ${esc(nd.file)}:${nd.line}\n` +
+      `${e.n} specializations, ${ms(e.inf)} inference, ${ms(e.cg)} LLVM` +
+      `${(() => { const t = triggersOf(id); return t.length ? "\ntriggered by " + t.slice(0, 3).map(triggerName).map(esc).join(", ") : ""; })()}">` +
+      `<div class="bar" style="width:${wi.toFixed(1)}%;background:${css(CATS[1].rgb)}"></div>` +
+      `<div class="bar" style="left:${wi.toFixed(1)}%;width:${wc.toFixed(1)}%;background:${css(CATS[2].rgb)}"></div>` +
+      `<span>${ms(e.inf + e.cg).padStart(7)} ${e.n > 1 ? `×${e.n} ` : ""}${esc(nodeLabel(nd))}</span></div>`;
+  }).join("");
+
+  const trig = [...triggerTotals()].sort((a, b) => (b[1].inf + b[1].cg) - (a[1].inf + a[1].cg)).slice(0, 10);
+  const tmax = trig.length ? trig[0][1].inf + trig[0][1].cg : 1;
+  $("trig").innerHTML = trig.map(([k, e]) => {
+    const wi = 100 * e.inf / tmax, wc = 100 * e.cg / tmax;
+    return `<div class="hot trig" data-k="${k}" title="${esc(triggerTitle(k))}\n\ncaused ${e.specs} specializations of ${e.nodes.size}+ methods: ` +
+      `${ms(e.inf)} inference, ${ms(e.cg)} LLVM">` +
+      `<div class="bar" style="width:${wi.toFixed(1)}%;background:${css(CATS[1].rgb)}"></div>` +
+      `<div class="bar" style="left:${wi.toFixed(1)}%;width:${wc.toFixed(1)}%;background:${css(CATS[2].rgb)}"></div>` +
+      `<span>${ms(e.inf + e.cg).padStart(7)} ${e.n > 1 ? `×${e.n} ` : ""}${esc(triggerName(k))} <span class="muted">→ ${e.specs}</span></span></div>`;
+  }).join("") || `<span class="muted">none</span>`;
+  for (const el of document.querySelectorAll("#trig .trig")) {
+    const k = +el.dataset.k, def = trigDefs.get(k);
+    el.onmouseenter = () => { focusTrigger = k; };
+    el.onmouseleave = () => { focusTrigger = null; };
+    el.onclick = () => { if (def && def.stack.length) pinned = nodes.get(def.stack[0]); };
+  }
+}
+
+function drawSide(hot) {
+  const { acc, dt } = recentCats(1);
+  const tot = acc.reduce((a, b) => a + b, 0), per = hello ? Math.max(dt, 1e-9) / hello.delay : 1;
+  $("cats").innerHTML = CATS.map((c, i) => {
+    const p = tot ? 100 * acc[i] / tot : 0;
+    return `<div class="cat ${catOn[i] ? "" : "off"}" data-c="${i}" title="${c.name}: click to show or hide on the map">` +
+      `<span class="sw" style="background:${css(c.rgb)}"></span>${c.short}<span class="pct">${p.toFixed(0)}%</span>` +
+      `<div class="bar" style="width:${p.toFixed(1)}%;background:${css(c.rgb, .8)}"></div></div>`;
+  }).join("") + `<div class="muted" style="margin-top:2px;grid-column:1/-1">${scope === "main"
+    ? `main thread busy ${(100 * (tot - acc[WAIT]) / per).toFixed(0)}% of the time`
+    : `${((tot - acc[WAIT]) / per).toFixed(2)} threads busy on average`}</div>`;
+  for (const el of document.querySelectorAll("#cats .cat")) el.onclick = () => { catOn[+el.dataset.c] = !catOn[+el.dataset.c]; };
+
+  const key = opts.mode;
+  hot.sort((a, b) => heatOf(b, key) - heatOf(a, key));
+  $("hot").innerHTML = hot.slice(0, 20).map(n => {
+    const s = share(heatOf(n, key)), col = CATS[dominant(n, key)].rgb;
+    return `<div class="hot" data-id="${n.id}" title="${esc(n.mod)}.${esc(n.name)}  ${esc(n.file)}:${n.line}">` +
+      `<div class="bar" style="width:${Math.min(100, 100 * s).toFixed(1)}%;background:${css(col)}"></div>` +
+      `<span><span class="dot" style="background:${css(col)}"></span>${(100 * s).toFixed(1).padStart(5)}% ${esc(nodeLabel(n))}</span></div>`;
+  }).join("") || `<span class="muted">nothing running</span>`;
+
+  drawCompiles();
+
+  const hs = hotStack(), st = hs.path;
+  // When work is spread out no stack repeats, and this is just a recent one.
+  $("stackpct").textContent = st.length ? `${(100 * hs.s).toFixed(hs.s < 0.01 ? 1 : 0)}% of a thread` : "";
+  const shown = st.length > 11 ? [...st.slice(0, 2), null, ...st.slice(-8)] : st;
+  $("stack").innerHTML = shown.map((n, i) => n === null
+    ? `<div class="stk muted" style="--d:0">… ${st.length - 10} more frames</div>`
+    : `<div class="stk" data-id="${n.id}" style="--d:${Math.min(i, 12) * 0.5}" title="${esc(n.file)}:${n.line}">` +
+      `<span><span class="dot" style="background:${css(CATS[dominant(n, "incl")].rgb)}"></span>${esc(nodeLabel(n))} <span class="muted">${esc(basename(n.file))}${n.line ? ":" + n.line : ""}</span></span></div>`
+  ).join("") || "no sampled stack yet";
+  for (const el of document.querySelectorAll("#hot .hot, #stack .stk[data-id], #comp .hot")) {
+    el.onmouseenter = () => { hover = nodes.get(+el.dataset.id); };
+    el.onmouseleave = () => { hover = null; };
+    el.onclick = () => { pinned = nodes.get(+el.dataset.id); };
+  }
+
+  for (const id of ["stack", "hot", "comp", "trig"]) { const el = $(id); el.classList.toggle("clipped", el.scrollHeight > el.clientHeight + 1); }
+  $("stats").textContent = `${nodes.size.toLocaleString()} methods, ${nSeen.toLocaleString()} run, ${Math.round(sampleRate)} samples/s`;
+  $("info").textContent = hello ? `julia ${hello.version}, ${hello.interactive.length}+${hello.default.length}+${hello.gcthreads} GC threads, every ${hello.delay * 1000} ms` : "";
+  const f = $("filter");
+  f.style.display = threadFilter === null ? "none" : "block";
+  f.textContent = threadFilter === null ? "" : `thread ${threadFilter} only ✕`;
+}
+
+// ---- interaction
+// Columns: each can be folded to a strip by hand. The compile column also
+// folds itself while nothing has been compiled for a while, unless opened by hand.
+let leftOpen = true, rightOpen = null;   // null: decide from compile activity
+function setColumns() {
+  const compiling = !!(hello && hello.compiles) && compHist.length > 0;
+  const r = rightOpen === null ? compiling : rightOpen;
+  const l = leftOpen;
+  $("side").classList.toggle("closed", !l); $("rside").classList.toggle("closed", !r);
+  $("lfold").textContent = l ? "‹" : "running"; $("rfold").textContent = r ? "›" : "compiling";
+  const lw = l ? "270px" : "22px", rw = r ? "270px" : (hello && hello.compiles ? "22px" : "0px");
+  $("rside").style.display = rw === "0px" ? "none" : "flex";
+  // A folded compile column lights up while code is being compiled.
+  let busy = 0;
+  for (let i = compHist.length - 1; i >= 0 && clock - compHist[i].t < 1; i--)
+    for (let j = 0; j < compHist[i].list.length; j += 4) busy += compHist[i].list[j + 2] + compHist[i].list[j + 3];
+  const lit = !r && busy > 0, a = Math.min(0.55, 0.15 + 0.4 * Math.log1p(busy) / Math.log1p(1000));
+  $("rside").classList.toggle("busy", lit);
+  $("rside").style.backgroundColor = lit ? css(CATS[1].rgb, a) : "";
+  $("rside").style.boxShadow = lit ? `0 0 12px ${css(CATS[1].rgb, a)}` : "";
+  if (!r) $("rfold").textContent = lit ? `compiling ${busy >= 1000 ? (busy / 1000).toFixed(1) + " s" : Math.round(busy) + " ms"}/s` : "compiling";
+  const st = document.documentElement.style;
+  if (st.getPropertyValue("--left") !== lw) st.setProperty("--left", lw);
+  if (st.getPropertyValue("--right") !== rw) st.setProperty("--right", rw);
+}
+$("lfold").onclick = (e) => { e.stopPropagation(); leftOpen = !leftOpen; setColumns(); };
+$("rfold").onclick = (e) => { e.stopPropagation(); const open = !$("rside").classList.contains("closed"); rightOpen = !open; setColumns(); };
+$("side").addEventListener("click", () => { if (!leftOpen) { leftOpen = true; setColumns(); } });
+$("rside").addEventListener("click", () => { if ($("rside").classList.contains("closed")) { rightOpen = true; setColumns(); } });
+
+function resize() {
+  const d = DPR();
+  for (const [c, el] of [[baseC, "wrap"], [heatC, "wrap"], [glow, "wrap"], [tlC, "tlwrap"]]) {
+    const r = $(el).getBoundingClientRect(); c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  }
+  needBase = true;
+}
+addEventListener("resize", resize);
+
+const wrap = $("wrap");
+function nodeAt(e) {
+  if (!curve) return null;
+  const r = wrap.getBoundingClientRect(), d = DPR(), c = cellPx();
+  const x = Math.floor(((e.clientX - r.left) * d - originX()) / c), y = Math.floor(((e.clientY - r.top) * d - originY()) / c);
+  if (x < 0 || y < 0 || x >= gridW || y >= gridH) return null;
+  return nodes.get(cellNode[y * gridW + x]) || null;
+}
+let drag = null;
+wrap.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = wrap.getBoundingClientRect(), d = DPR(), mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d;
+  const s2 = Math.min(80, Math.max(1, view.s * Math.exp(-e.deltaY * 0.002))), k = s2 / view.s;
+  const bx = originX() - view.ox, by = originY() - view.oy;
+  view.ox = mx - bx - (mx - bx - view.ox) * k; view.oy = my - by - (my - by - view.oy) * k; view.s = s2;
+  if (view.s === 1) { view.ox = 0; view.oy = 0; }
+  needBase = true;
+}, { passive: false });
+wrap.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false }; });
+addEventListener("mouseup", (e) => {
+  if (drag && !drag.moved && e.target.closest && e.target.closest("#wrap")) pinned = nodeAt(e);
+  drag = null;
+});
+wrap.addEventListener("dblclick", () => { view = { s: 1, ox: 0, oy: 0 }; needBase = true; });
+wrap.addEventListener("mousemove", (e) => {
+  const d = DPR();
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    if (drag.moved) { view.ox = drag.ox + dx * d; view.oy = drag.oy + dy * d; needBase = true; }
+  }
+  const n = nodeAt(e), tip = $("tip");
+  hover = n;
+  if (!n) { tip.style.display = "none"; return; }
+  const parts = CATS.map((c, i) => [i, share(n.self[i]), share(n.incl[i])]).filter(p => p[2] > 0.001);
+  tip.innerHTML = `<b>${esc(n.name)}</b> <span class="muted">${esc(n.mod)}</span><br>${esc(n.file)}${n.line ? ":" + n.line : ""}<br>` +
+    (parts.length ? parts.map(([i, s, inc]) => `<span class="dot" style="background:${css(CATS[i].rgb)}"></span>${CATS[i].short}: self ${(100 * s).toFixed(1)}%, inclusive ${(100 * inc).toFixed(1)}%`).join("<br>")
+      : (n.seen ? `<span class="muted">has run; idle now</span>` : `<span class="muted">not run yet</span>`)) + compiledTip(n.id);
+  tip.style.display = "block";
+  const r = wrap.getBoundingClientRect();
+  tip.style.left = Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 4) + "px";
+  tip.style.top = Math.min(e.clientY - r.top + 14, r.height - tip.offsetHeight - 4) + "px";
+});
+wrap.addEventListener("mouseleave", () => { $("tip").style.display = "none"; hover = null; });
+
+tlC.addEventListener("click", (e) => {
+  const g = tlC.laneGeom; if (!g) return;
+  const r = tlC.getBoundingClientRect(), y = (e.clientY - r.top) * DPR();
+  const i = Math.floor((y - g.laneY) / g.lh);
+  if (i < 0 || i >= lanes.length || lanes[i] === "gc") return;
+  setThread(threadFilter === lanes[i] ? null : lanes[i]);
+});
+function setThread(t) { threadFilter = t; holdTicks = 0; stacks = new Map(); for (const n of active) { n.self.fill(0); n.incl.fill(0); } }
+$("filter").onclick = () => setThread(null);
+for (const id of ["hot", "stack", "comp", "trig"]) {
+  $(id).addEventListener("mouseenter", () => { sideHover = true; });
+  $(id).addEventListener("mouseleave", () => { sideHover = false; });
+}
+$("scope").onclick = (e) => { e.preventDefault(); scope = scope === "main" ? "all" : "main"; $("scope").textContent = scope === "main" ? "main thread" : "all threads"; };
+
+// The toolbar sits on the map, so its clicks, drags and scrolls must not reach it.
+for (const ev of ["mousedown", "mousemove", "wheel", "dblclick"])
+  $("toolbar").addEventListener(ev, (e) => e.stopPropagation());
+$("hl").addEventListener("input", (e) => { halflife = +e.target.value; $("hlv").textContent = halflife.toFixed(2) + " s"; });
+$("hlv").textContent = halflife.toFixed(2) + " s";
+for (const b of document.querySelectorAll("#mode button")) b.onclick = () => {
+  opts.mode = b.dataset.v;
+  for (const o of document.querySelectorAll("#mode button")) o.classList.toggle("on", o === b);
+};
+for (const b of document.querySelectorAll("#opts button")) b.onclick = () => {
+  opts[b.dataset.v] = !opts[b.dataset.v]; b.classList.toggle("on", opts[b.dataset.v]);
+  if (b.dataset.v === "trail" && curve) finishLayout();
+  if (b.dataset.v === "hold" && opts.hold) {
+    holdTicks = 0; edgeHeat = new Map(); stacks = new Map(); compHist = []; trigHist = [];
+    for (const n of active) { n.self.fill(0); n.incl.fill(0); }
+  }
+};
+addEventListener("keydown", (e) => {
+  if (e.key === " ") { e.preventDefault(); $("opts").querySelector('[data-v="pause"]').click(); }
+  if (e.key === "Escape") { pinned = null; setThread(null); }
+});
+
+resize();
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
