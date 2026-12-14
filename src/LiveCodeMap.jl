@@ -70,7 +70,17 @@ function start(; host="127.0.0.1", port::Integer=7878, http_port::Integer=7879, 
         host == "127.0.0.1" || error("LiveCodeMap: nothing is listening on $host:$port")
         sock = launch_server(port, http_port)
     end
-    url = "http://127.0.0.1:$http_port"
+    # The server answers at once: "ok" with its web page's port, or "busy" if
+    # another session's agent is already connected.
+    ack = readack(sock, 10.0)
+    if !startswith(ack, "{\"t\":\"ok\"")
+        close(sock)
+        startswith(ack, "{\"t\":\"busy\"") &&
+            error("LiveCodeMap: the server on port $port is already showing another session; stop that one or pick another port")
+        error("LiveCodeMap: no answer from the server on port $port")
+    end
+    m = match(r"\"http\":(\d+)", ack)
+    url = "http://127.0.0.1:$(m === nothing ? http_port : m[1])"
     t = start_agent(sock, Float64(delay), Float64(interval), nbuf, compiles)
     @info "LiveCodeMap: open $url" locked_drain = S.take != C_NULL
     open && openbrowser(url)
@@ -83,6 +93,17 @@ end
 Stop the agent. With `server=true` also stop a server that `start` launched;
 otherwise it stays up, with the last state on screen, until Julia exits.
 """
+function readack(sock, secs)
+    timer = Timer(_ -> close(sock), secs)
+    line = try
+        readline(sock)
+    catch
+        ""
+    end
+    close(timer)
+    return line
+end
+
 function stop(; server::Bool=false)
     S.running = false
     S.task === nothing || wait(S.task)

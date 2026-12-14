@@ -29,6 +29,7 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
     log = tempname()
     proc = run(pipeline(julia("1,2", code); stderr = log); wait = false)
     sock = accept(srv)
+    println(sock, "{\"t\":\"ok\",\"http\":1}")
     lines = String[]
     while !eof(sock)
         push!(lines, readline(sock))
@@ -41,6 +42,7 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
     @test any(l -> startswith(l, "{\"t\":\"nodes\""), lines)
     ticks = filter(l -> startswith(l, "{\"t\":\"tick\""), lines)
     @test length(ticks) > 10
+    @test any(l -> occursin(r"\"rounds\":[1-9]", l), ticks)
     @test any(l -> !occursin("\"self\":[]", l), ticks)
     @test any(l -> !occursin("\"compiles\":[]", l), ticks)
     # entries are [node, count, inference ms, LLVM ms]; LLVM time arrives
@@ -53,7 +55,8 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
     driver = only(m[1] for l in lines for m in eachmatch(r"\[(\d+),0,\"Main\",\"Main\",\"[^\"]*\",\d+,\"driver\"\]", l))
     trig = [m[1] for l in ticks for m in eachmatch(Regex("\\[(\\d+),\"\",\\[$driver[,\\]]"), l)]
     @test !isempty(trig)
-    @test any(l -> any(k -> occursin(Regex("\\[$k,\\d+,[1-9]"), l), trig), ticks)
+    trigsecs = [m[1] for l in ticks for m in eachmatch(r"\"triggers\":(\[.*\])\}$", l)]
+    @test any(s -> any(k -> occursin(Regex("\\[$k,\\d+,[1-9]"), s), trig), trigsecs)
 end
 
 @testset "agent needs a spare interactive thread" begin
@@ -74,21 +77,27 @@ end
         sleep(0.05)
         agent = LiveCodeMap.tryconnect("127.0.0.1", aport)
     end
+    @test readline(agent) == "{\"t\":\"ok\",\"http\":$hport}"
+    # A second agent is turned away rather than left waiting.
+    other = LiveCodeMap.tryconnect("127.0.0.1", aport)
+    @test readline(other) == "{\"t\":\"busy\"}"
     println(agent, "{\"t\":\"hello\",\"main\":1}")
-    println(agent, "{\"t\":\"nodes\",\"nodes\":[]}")
+    # more map lines than a browser's queue holds
+    nodelines = ["{\"t\":\"nodes\",\"nodes\":[],\"i\":$i}" for i in 1:2500]
+    foreach(l -> println(agent, l), nodelines)
     flush(agent)
-    sleep(0.3)
+    sleep(0.5)
     # A browser that connects late still gets the map.
     browser = connect(hport)
     write(browser, "GET /events HTTP/1.1\r\nHost: x\r\n\r\n")
     @test startswith(readline(browser), "HTTP/1.1 200")
     while !isempty(readline(browser)) end
     events = String[]
-    while length(events) < 3
+    while length(events) < 2 + length(nodelines)
         l = readline(browser)
         startswith(l, "data: ") && push!(events, l[7:end])
     end
-    @test events == ["{\"t\":\"reset\"}", "{\"t\":\"hello\",\"main\":1}", "{\"t\":\"nodes\",\"nodes\":[]}"]
+    @test events == ["{\"t\":\"reset\"}"; "{\"t\":\"hello\",\"main\":1}"; nodelines]
     println(agent, "{\"t\":\"tick\",\"dt\":0.05}")
     flush(agent)
     l = ""

@@ -259,6 +259,12 @@ const MAXSTACK = 256
 
 # Count the complete sample blocks in data[1:n]. Returns the number of samples
 # kept and the index of the last block end, so a partial block is read next time.
+# Sampling rounds seen, counted on the agent's own thread, which every round
+# samples once. A round is the delay plus the time to sample every thread, so
+# this is the real number of samples a thread can have had.
+const ROUNDS = Ref(0)
+const ROUND_TID = Ref{UInt}(0)
+
 function process!(data::Vector{UInt}, n::Int, skip_task::UInt)
     nsamples = 0
     start = 1
@@ -270,6 +276,7 @@ function process!(data::Vector{UInt}, n::Int, skip_task::UInt)
         sleeping = data[i - Profile.META_OFFSET_SLEEPSTATE] == 2
         bstart = start
         start = i + 1
+        data[i - Profile.META_OFFSET_THREADID] == ROUND_TID[] && (ROUNDS[] += 1)
         (sleeping || taskid == skip_task) && continue
         stack = S.stack
         empty!(stack)
@@ -363,6 +370,11 @@ mutable struct Compiles
     on::Bool
     inferred::Vector{Any}
     entrances::Vector{Any}                       # CodeInstance, backtrace, CodeInstance, ...
+    # Spare lists, swapped in each tick. They keep their room, so the runtime
+    # rarely has to grow the list it appends to (on 1.12 to 1.14 growing it
+    # while recording a backtrace is unsafe).
+    spare_inferred::Vector{Any}
+    spare_entrances::Vector{Any}
     # Newly inferred code waits here until an entrance claims it, by reaching
     # it through the edges of the code it asked for.
     waiting::IdDict{Any,Float64}                 # CodeInstance => time seen
@@ -376,13 +388,18 @@ mutable struct Compiles
     triggers::Vector{Tuple{Vector{Int32},String}}  # (stack innermost first, location of top-level code or "")
     nsent::Int
 end
-Compiles() = Compiles(false, Any[], Any[], IdDict{Any,Float64}(), IdDict{Any,Int32}(),
+Compiles() = Compiles(false, Any[], Any[], Any[], Any[], IdDict{Any,Float64}(), IdDict{Any,Int32}(),
     Tuple{Core.CodeInstance,Int32,Float64}[], Dict{Int32,NTuple{3,Float64}}(),
     Dict{Int32,Tuple{Int,Int,Float64,Float64,Set{Int32}}}(), Dict{Tuple{Vector{Int32},String},Int32}(),
     Tuple{Vector{Int32},String}[], 0)
 const CM = Compiles()
 
 const MAXPENDING = 50_000
+const LISTROOM = 1 << 15
+# How long inferred code waits for an entrance to claim it, and for its LLVM
+# time. Long first calls can infer for many seconds before their entrance is
+# recorded, so this is generous.
+const EXPIRE = 120.0
 const UNATTRIBUTED = Int32(0)    # inferred without an entrance claiming it, e.g. by `precompile`
 const OWN = Int32(-1)            # the agent's own compiles, left out
 # From 1.14 the JIT compiles code in batches and gives each CodeInstance the
@@ -413,6 +430,9 @@ nodetop(id) = S.nodes[id][3]
 # Julia frame. Returns nothing when that frame is in the compiler: inference
 # entered again from inside itself, and the outer entrance is the trigger.
 function trigger!(ci::Core.CodeInstance, bt)
+    m = ci.def
+    m isa Core.ABIOverride && (m = m.def)
+    m isa Core.MethodInstance && m.def isa Method && m.def.module === (@__MODULE__) && return OWN
     stack = Int32[]
     for fr in Base._reformat_bt(bt[1], bt[2])
         ids = fr isa Ptr ? ip_nodes(UInt(fr)) : Int32[frame_node(f) for f in StackTraces.lookup(fr)]
@@ -472,12 +492,13 @@ function compiles!(now::Float64)
     # Entrances first: an entrance is recorded after its inference finishes,
     # so the code it inferred is in this batch or an earlier one.
     entrances, inferred = CM.entrances, CM.inferred
-    CM.entrances, CM.inferred = Any[], Any[]
+    CM.entrances, CM.inferred = CM.spare_entrances, CM.spare_inferred
     set_compile_lists(CM.inferred, CM.entrances)
+    CM.spare_entrances, CM.spare_inferred = entrances, inferred
     for ci in inferred
         ci isa Core.CodeInstance || continue
         id = linfo_node(ci)
-        id == 0 && continue
+        (id == 0 || nodetop(id) == "LiveCodeMap") && continue
         addcompile!(id, 1, halftime(ci.time_infer_self), 0.0)
         CM.waiting[ci] = now
         length(CM.pending) < MAXPENDING && push!(CM.pending, (ci, id, now))
@@ -496,13 +517,13 @@ function compiles!(now::Float64)
             claim!(ci, k, bymi)
         end
     end
-    for (ci, t) in CM.waiting
-        if now - t > 5.0
-            delete!(CM.waiting, ci)
-            CM.trigger_of[ci] = UNATTRIBUTED
-            addtrigger!(UNATTRIBUTED, 0, 1, halftime(ci.time_infer_self), 0.0, linfo_node(ci))
-        end
+    expired = [ci for (ci, t) in CM.waiting if now - t > EXPIRE]
+    for ci in expired
+        delete!(CM.waiting, ci)
+        CM.trigger_of[ci] = UNATTRIBUTED
+        addtrigger!(UNATTRIBUTED, 0, 1, halftime(ci.time_infer_self), 0.0, linfo_node(ci))
     end
+    empty!(entrances); empty!(inferred)
     llvm!(now)
 end
 
@@ -511,7 +532,7 @@ function llvm!(now)
     filter!(CM.pending) do (ci, id, t)
         c = getfield(ci, :time_compile, :monotonic)
         c != 0 && (push!(done, (ci, id, c)); return false)
-        if now - t > 5.0
+        if now - t > EXPIRE
             delete!(CM.trigger_of, ci)
             return false
         end
@@ -584,7 +605,8 @@ function tick!(io::IO, skip_task::UInt, dt::Float64)
         scan_methods!()
     end
     sendnodes(io)
-    print(io, "{\"t\":\"tick\",\"dt\":", round(dt; digits=4), ",\"n\":", nsamples, ",\"self\":[")
+    print(io, "{\"t\":\"tick\",\"dt\":", round(dt; digits=4), ",\"n\":", nsamples, ",\"rounds\":", ROUNDS[], ",\"self\":[")
+    ROUNDS[] = 0
     writecounts(io, S.selfc)
     print(io, "],\"incl\":[")
     writecounts(io, S.inclc)
@@ -684,6 +706,8 @@ function start_agent(sock::TCPSocket, delay, interval, nbuf, compiles)
     S.delay = delay
     S.cursor = 0
     S.nsent = 0  # a new connection gets the whole map
+    ROUND_TID[] = UInt(tid)
+    ROUNDS[] = 0
     S.running = true
     io = IOBuffer()
     print(io, "{\"t\":\"hello\",\"delay\":", delay, ",\"main\":", Threads.threadid(), ",\"agent\":", tid,
@@ -711,7 +735,7 @@ function reset_compiles!(on)
     empty!(CM.waiting); empty!(CM.trigger_of); empty!(CM.pending)
     empty!(CM.bynode); empty!(CM.bytrigger); empty!(CM.trigger_ids); empty!(CM.triggers)
     CM.nsent = 0
-    CM.inferred, CM.entrances = Any[], Any[]
+    CM.inferred, CM.entrances, CM.spare_inferred, CM.spare_entrances = (sizehint!(Any[], LISTROOM) for _ in 1:4)
     on && set_compile_lists(CM.inferred, CM.entrances)
 end
 
@@ -720,3 +744,24 @@ function runtime_sym(lib, sym)
     h === nothing && return C_NULL
     return something(dlsym(h, sym; throw_error=false), C_NULL)
 end
+
+# Compile the agent's own code ahead of time. Otherwise the first ticks infer
+# it inside the watched session, which shows up as compile activity and, on
+# 1.12 and 1.13, holds the inference lock against the main thread.
+precompile(start_agent, (TCPSocket, Float64, Float64, Int, Bool))
+precompile(loop, (Cint,))
+precompile(tick!, (IOBuffer, UInt, Float64))
+precompile(drain!, (UInt,))
+precompile(process!, (Vector{UInt}, Int, UInt))
+precompile(ip_nodes, (UInt,))
+precompile(scan_methods!, ())
+precompile(sendnodes, (IOBuffer,))
+precompile(writecompiles, (IOBuffer,))
+precompile(compiles!, (Float64,))
+precompile(llvm!, (Float64,))
+precompile(trigger!, (Core.CodeInstance, Core.SimpleVector))
+precompile(claim!, (Core.CodeInstance, Int32, IdDict{Any,Any}))
+precompile(linfo_node, (Core.CodeInstance,))
+precompile(frame_node, (StackFrame,))
+precompile(rawwrite, (Cint, Vector{UInt8}))
+precompile(reset_compiles!, (Bool,))

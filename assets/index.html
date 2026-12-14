@@ -108,7 +108,7 @@
   <canvas id="base"></canvas>
   <canvas id="heat"></canvas>
   <div id="tip"></div>
-  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause</div>
+  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper from caller to callee; a pinned method's callers are amber</div>
   <div id="filter"></div>
 </div>
 <div id="tlwrap"><canvas id="tl"></canvas></div>
@@ -392,10 +392,11 @@ function onMessage(m) {
   }
   if (m.t !== "tick") return;
   tickDt = m.dt || tickDt; clock += tickDt;
-  sampleRate = 0.8 * sampleRate + 0.2 * (m.n / tickDt);
   // Counts become a share of one thread's time, so one stray sample in a quiet tick stays dim.
-  const per = tickDt / ((hello && hello.delay) || 0.001);
-  const h = { t: clock, dt: tickDt, cats: new Float32Array(NC), threads: new Map() };
+  // A thread is sampled once per round of the sampler, which takes longer than the delay.
+  const per = m.rounds > 0 ? m.rounds : tickDt / ((hello && hello.delay) || 0.001);
+  sampleRate = 0.8 * sampleRate + 0.2 * (per / tickDt);
+  const h = { t: clock, dt: tickDt, rounds: per, cats: new Float32Array(NC), threads: new Map() };
   const s = m.self, inc = m.incl, live = !opts.pause;
   // Heat decays with the data's own clock, so a hidden tab or a replay behaves the same.
   if (live && opts.hold) holdTicks++;
@@ -510,8 +511,8 @@ function frame(now) {
     hctx.drawImage(glow, 0, 0); hctx.drawImage(glow, 0, 0); hctx.restore();
 
     // Calls are drawn when enabled; those of the hovered or pinned method always stand out.
-    const focus = hover || pinned;
-    hctx.lineCap = "round";
+    // Only the hottest are drawn, and calls into native code are dimmed, so busy maps stay readable.
+    const focus = hover || pinned, drawn = [];
     for (const [k, e] of edgeHeat) {
       const s = share(e);
       const i = k.indexOf(","), a = +k.slice(0, i), b = +k.slice(i + 1);
@@ -519,13 +520,19 @@ function frame(now) {
       if (!(opts.edges && s >= 0.01) && !isFocus) continue;
       const na = nodes.get(a), nb = nodes.get(b);
       if (!na || !nb || !na.placed || !nb.placed) continue;
-      const ax = x0 + (na.cx + .5) * c, ay = y0 + (na.cy + .5) * c, bx = x0 + (nb.cx + .5) * c, by = y0 + (nb.cy + .5) * c;
-      const mx = (ax + bx) / 2 - (by - ay) * 0.15, my = (ay + by) / 2 + (bx - ax) * 0.15;
-      const v = intensity(s);
-      hctx.strokeStyle = isFocus ? `rgba(255,255,255,${0.35 + 0.6 * v})` : `rgba(140,200,255,${0.06 + 0.4 * v})`;
-      hctx.lineWidth = (isFocus ? 1.2 + 2 * v : 0.5 + 1.2 * v) * d;
-      hctx.beginPath(); hctx.moveTo(ax, ay); hctx.quadraticCurveTo(mx, my, bx, by); hctx.stroke();
+      drawn.push({ s, na, nb, isFocus, out: isFocus && a === focus.id });
     }
+    drawn.sort((p, q) => (p.isFocus - q.isFocus) || (p.s - q.s));   // brightest last, on top
+    const skip = Math.max(0, drawn.filter(e => !e.isFocus).length - MAXEDGES);
+    drawn.forEach(({ s, na, nb, isFocus, out }, j) => {
+      if (j < skip) return;
+      const ax = x0 + (na.cx + .5) * c, ay = y0 + (na.cy + .5) * c, bx = x0 + (nb.cx + .5) * c, by = y0 + (nb.cy + .5) * c;
+      const v = intensity(s), native = nb.kind === 1 && na.kind !== 1;
+      const a = isFocus ? 0.4 + 0.6 * v : (0.1 + 0.55 * v) * (native ? 0.4 : 1);
+      // For the focused method: amber for its callers, white-blue for what it calls.
+      const rgb = !isFocus ? [140, 200, 255] : out ? [200, 235, 255] : [255, 190, 90];
+      callLine(ax, ay, bx, by, (isFocus ? 3 + 3 * v : 1.6 + 2.8 * v) * d, rgb, a);
+    });
     if (opts.comp) drawRings(c, x0, y0);
     drawTriggerLinks(c, x0, y0);
     drawLabels(c, x0, y0);
@@ -542,6 +549,28 @@ function frame(now) {
 
 // A ring that shrinks and fades marks each method just compiled. Its size
 // grows with the compile time; its colour says whether inference or LLVM took longer.
+// A call from (ax, ay) to (bx, by): a curve that tapers from the caller to a
+// point at the callee and brightens towards it, so the direction reads without arrowheads.
+const MAXEDGES = 120;
+function callLine(ax, ay, bx, by, w, rgb, a) {
+  const mx = (ax + bx) / 2 - (by - ay) * 0.15, my = (ay + by) / 2 + (bx - ax) * 0.15;
+  const len = Math.hypot(bx - ax, by - ay); if (len < 1) return;
+  const n = Math.max(4, Math.min(16, Math.round(len / 12)));
+  const left = [], right = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    const px = u * u * ax + 2 * u * t * mx + t * t * bx, py = u * u * ay + 2 * u * t * my + t * t * by;
+    let dx = 2 * u * (mx - ax) + 2 * t * (bx - mx), dy = 2 * u * (my - ay) + 2 * t * (by - my);
+    const dl = Math.hypot(dx, dy) || 1, hw = w * (1 - 0.9 * t) / 2;
+    left.push(px - dy / dl * hw, py + dx / dl * hw); right.push(px + dy / dl * hw, py - dx / dl * hw);
+  }
+  const g = hctx.createLinearGradient(ax, ay, bx, by);
+  g.addColorStop(0, css(rgb, a * 0.3)); g.addColorStop(1, css(rgb, a));
+  hctx.fillStyle = g; hctx.beginPath(); hctx.moveTo(left[0], left[1]);
+  for (let i = 2; i < left.length; i += 2) hctx.lineTo(left[i], left[i + 1]);
+  for (let i = right.length - 2; i >= 0; i -= 2) hctx.lineTo(right[i], right[i + 1]);
+  hctx.closePath(); hctx.fill();
+}
 function drawRings(c, x0, y0) {
   const d = DPR();
   hctx.lineWidth = 1.5 * d;
@@ -629,13 +658,12 @@ function drawTimeline() {
   tctx.clearRect(0, 0, W, H);
   if (!history.length || !hello) return;
   const span = 60, now = clock, left = 38 * d, x = (t) => W - (now - t) / span * (W - left);
-  const delay = hello.delay || 0.001;
   const topH = Math.round(H * 0.5), laneY = topH + 6 * d;
   let ymax = 1;
-  for (const h of history) { let t = 0; for (let c = 0; c < NC; c++) t += h.cats[c]; ymax = Math.max(ymax, t / (h.dt / delay)); }
+  for (const h of history) { let t = 0; for (let c = 0; c < NC; c++) t += h.cats[c]; ymax = Math.max(ymax, t / h.rounds); }
   ymax = Math.ceil(ymax);
   for (const h of history) {
-    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.dt / delay;
+    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.rounds;
     let y = topH;
     for (let c = 0; c < NC; c++) {
       const v = h.cats[c] / per; if (v <= 0) continue;
@@ -669,7 +697,7 @@ function drawTimeline() {
     if (lh >= 7 * d) { tctx.fillStyle = threadFilter === tid ? "#e6edf3" : "#7d8590"; tctx.font = `${Math.min(10 * d, lh)}px ui-monospace, Menlo, monospace`; tctx.fillText(laneName(tid), 2 * d, y); }
   });
   for (const h of history) {
-    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.dt / delay;
+    const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.rounds;
     const merged = new Map();
     for (const [t, c] of h.threads) {
       const k = laneOf(t); let m = merged.get(k);
@@ -688,14 +716,14 @@ function drawTimeline() {
 
 // ---- side panel
 function recentCats(secs) {
-  const acc = new Float32Array(NC); let dt = 0;
+  const acc = new Float32Array(NC); let dt = 0, rounds = 0;
   const main = hello && hello.main;
   for (let i = history.length - 1; i >= 0 && clock - history[i].t < secs; i--) {
     const src = scope === "main" ? history[i].threads.get(main) : history[i].cats;
     if (src) for (let c = 0; c < NC; c++) acc[c] += src[c];
-    dt += history[i].dt;
+    dt += history[i].dt; rounds += history[i].rounds;
   }
-  return { acc, dt };
+  return { acc, dt, rounds };
 }
 // The most common whole stack recently, as sampled (outermost frame first).
 function hotStack() {
@@ -785,8 +813,8 @@ function drawCompiles() {
 }
 
 function drawSide(hot) {
-  const { acc, dt } = recentCats(1);
-  const tot = acc.reduce((a, b) => a + b, 0), per = hello ? Math.max(dt, 1e-9) / hello.delay : 1;
+  const { acc, rounds } = recentCats(1);
+  const tot = acc.reduce((a, b) => a + b, 0), per = Math.max(rounds, 1e-9);
   $("cats").innerHTML = CATS.map((c, i) => {
     const p = tot ? 100 * acc[i] / tot : 0;
     return `<div class="cat ${catOn[i] ? "" : "off"}" data-c="${i}" title="${c.name}: click to show or hide on the map">` +
@@ -824,8 +852,8 @@ function drawSide(hot) {
   }
 
   for (const id of ["stack", "hot", "comp", "trig"]) { const el = $(id); el.classList.toggle("clipped", el.scrollHeight > el.clientHeight + 1); }
-  $("stats").textContent = `${nodes.size.toLocaleString()} methods, ${nSeen.toLocaleString()} run, ${Math.round(sampleRate)} samples/s`;
-  $("info").textContent = hello ? `julia ${hello.version}, ${hello.interactive.length}+${hello.default.length}+${hello.gcthreads} GC threads, every ${hello.delay * 1000} ms` : "";
+  $("stats").textContent = `${nodes.size.toLocaleString()} methods, ${nSeen.toLocaleString()} run, each thread sampled ${Math.round(sampleRate)}/s`;
+  $("info").textContent = hello ? `julia ${hello.version}, ${hello.interactive.length}+${hello.default.length}+${hello.gcthreads} GC threads, delay ${hello.delay * 1000} ms` : "";
   const f = $("filter");
   f.style.display = threadFilter === null ? "none" : "block";
   f.textContent = threadFilter === null ? "" : `thread ${threadFilter} only ✕`;

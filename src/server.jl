@@ -1,5 +1,5 @@
 # The server runs in its own process, between the agent and the browser. It
-# accepts one agent at a time, keeps the node list so a browser that connects
+# serves one agent at a time and turns others away, keeps the node list so a browser that connects
 # late still gets the whole map, and forwards every message to browsers as
 # server-sent events.
 
@@ -11,19 +11,24 @@ mutable struct Hub
     # Each browser has its own queue and writer task, so a slow or frozen tab
     # can't hold up reading from the agent.
     clients::Dict{TCPSocket,Channel{String}}
+    agent::Union{Nothing,TCPSocket}
 end
-Hub() = Hub(ReentrantLock(), String[], Dict{TCPSocket,Channel{String}}())
+Hub() = Hub(ReentrantLock(), String[], Dict{TCPSocket,Channel{String}}(), nothing)
 
 const QUEUE = 2000
 
 function add_client(hub::Hub, c::TCPSocket)
     ch = Channel{String}(QUEUE)
-    @lock hub.lock begin
-        put!(ch, "{\"t\":\"reset\"}")
-        foreach(l -> put!(ch, l), hub.maplines)
+    # The map so far is sent first, outside the lock: it can be far longer than the queue.
+    snapshot = @lock hub.lock begin
         hub.clients[c] = ch
+        copy(hub.maplines)
     end
     errormonitor(@async try
+        write(c, "data: {\"t\":\"reset\"}\n\n")
+        for line in snapshot
+            write(c, "data: ", line, "\n\n")
+        end
         for line in ch
             write(c, "data: ", line, "\n\n")
         end
@@ -37,8 +42,9 @@ end
 function broadcast_line(hub::Hub, line::String)
     @lock hub.lock begin
         (startswith(line, "{\"t\":\"nodes\"") || startswith(line, "{\"t\":\"hello\"")) && push!(hub.maplines, line)
-        for ch in values(hub.clients)
-            # A browser that falls this far behind is dropped.
+        for (c, ch) in hub.clients
+            isopen(ch) || continue
+            # A browser that falls this far behind is dropped; its writer task removes it.
             Base.n_avail(ch) >= QUEUE - 1 ? close(ch) : put!(ch, line)
         end
     end
@@ -49,9 +55,22 @@ function reset_map(hub::Hub)
     broadcast_line(hub, "{\"t\":\"reset\"}")
 end
 
-function handle_agent(hub::Hub, sock, rec)
+function handle_agent(hub::Hub, sock, rec, http_port)
+    # One agent at a time. Answer either way, so that `start` doesn't wait on a busy server.
+    busy = @lock hub.lock begin
+        b = hub.agent !== nothing
+        b || (hub.agent = sock)
+        b
+    end
+    if busy
+        try write(sock, "{\"t\":\"busy\"}\n") catch end
+        close(sock)
+        return
+    end
+    write(sock, "{\"t\":\"ok\",\"http\":$http_port}\n")
     @info "LiveCodeMap: agent connected"
     reset_map(hub)
+    rec === nothing || println(rec, "{\"t\":\"reset\"}")
     try
         while !eof(sock)
             line = readline(sock)
@@ -63,6 +82,8 @@ function handle_agent(hub::Hub, sock, rec)
         err isa Base.IOError || @warn "LiveCodeMap: agent stream failed" exception = err
     finally
         rec === nothing || flush(rec)
+        @lock hub.lock hub.agent = nothing
+        close(sock)
         @info "LiveCodeMap: agent disconnected"
     end
 end
@@ -75,6 +96,7 @@ function replay(hub::Hub, file)
                 m = match(r"\"dt\":([0-9.eE+-]+)", line)
                 sleep(m === nothing ? 0.05 : parse(Float64, m[1]))
             elseif startswith(line, "{\"t\":\"reset\"")
+                reset_map(hub)   # a new session in the recording
                 continue
             end
             broadcast_line(hub, line)
@@ -125,7 +147,8 @@ function serve(; agent_port::Integer=7878, http_port::Integer=7879, record=nothi
     rec = record === nothing ? nothing : open(record, "a")
     try
         while true
-            handle_agent(hub, accept(agents), rec)
+            sock = accept(agents)
+            errormonitor(@async handle_agent(hub, sock, rec, http_port))
         end
     finally
         rec === nothing || close(rec)

@@ -69,7 +69,9 @@ julia -m LiveCodeMap [--record FILE | --replay FILE] [--agent-port 7878] [--http
 A server started this way outlives the sessions it watches, so several runs
 can be watched in turn. `--record` appends the stream as JSON lines;
 `--replay` plays a recording back at its recorded pace. `LiveCodeMap.start()`
-uses a server that is already listening.
+uses a server that is already listening. The server shows one session at a
+time: while one is connected, `start` in another session fails with an error
+rather than waiting.
 
 To watch a script from its first line, put `using LiveCodeMap; LiveCodeMap.start()`
 at the top of it. `examples/demo.jl` runs a workload that moves between
@@ -98,8 +100,8 @@ sorting, strings, dictionaries, compiling, linear algebra and parsing.
 
 A single-threaded workload (sorting, string building, `Dict` inserts) timed
 with LiveCodeMap off and on, at its default 1 ms sampling delay, under
-`-t auto,2`. "Samples/s" counts stack samples the server received, summed
-over threads.
+`-t auto,2`. "Samples/s" counts the stack samples the server received from
+threads that were awake, which here is mostly the one busy thread.
 
 | Julia | Threads | Off | On | Slowdown | Samples/s |
 |:--|--:|--:|--:|--:|--:|
@@ -120,13 +122,11 @@ included.
 +1.1% and 812 samples/s, against +3.2% and 759 above, which shows how much
 these numbers move from one run to the next.
 
-On macOS the sampler takes one sample of every thread in turn, then waits
-the 1 ms delay. About 730 samples/s over 17 threads is about 43 rounds a
-second, or roughly 1.3 ms per thread sample. A first run of 1.12, which
-started only 7 threads, gave about the same time per thread sample. Framehop doesn't change it, so most of that time is not
-spent unwinding stacks. So each thread is sampled about 40 times a second
-here, not 1000, and the faster unwinding in the framehop PR makes no
-measurable difference to LiveCodeMap's overhead or sample rate.
+On macOS the sampler samples every thread in turn, then waits the 1 ms
+delay, so each round takes about 1.4 to 1.6 ms with 17 threads and every
+thread is sampled roughly 650 to 750 times a second. The faster stack
+unwinding in the framehop PR makes no measurable difference to that rate or
+to LiveCodeMap's overhead here.
 
 ## Limits
 
