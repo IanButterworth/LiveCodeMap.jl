@@ -60,6 +60,23 @@ it again. The compile column folds itself while nothing has
 been compiled for 10 seconds, and a folded one lights up while compiling.
 Hold stops the fading and averages since you pressed it; pause freezes the map.
 
+## The 3D view
+
+Switch to it with the 3D button, or open `http://127.0.0.1:7879/#3d`. The map
+becomes the ground, with every method in the same place, and methods rise into
+towers while they run: height and brightness are the share of a thread's time,
+on a log scale. Calls arc overhead with pulses running from caller to callee,
+and a method sends up a ring and a beam when it is compiled.
+
+- Drag to look around, shift-drag or right-drag to pan, scroll to zoom.
+- W, A, S, D or the arrow keys fly, Q and E turn, R and F move away and closer.
+- Double-click a method to go to it, or empty space to see the whole map again.
+  Clicking a method in the side lists also takes you there.
+- Follow keeps the camera on the hottest method, or on the pinned one.
+- Full screen hides everything but the map. It works for the flat map too.
+
+It needs a browser with WebGL 2.
+
 ## Running the server yourself
 
 ```

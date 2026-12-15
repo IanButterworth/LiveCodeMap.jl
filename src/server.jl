@@ -115,8 +115,9 @@ function handle_http(hub::Hub, c)
             add_client(hub, c)
             return
         end
-        body = read(joinpath(ASSETS, "index.html"))
-        write(c, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: $(length(body))\r\nConnection: close\r\n\r\n")
+        file, type = path == "/view3d.js" ? ("view3d.js", "text/javascript") : ("index.html", "text/html")
+        body = read(joinpath(ASSETS, file))
+        write(c, "HTTP/1.1 200 OK\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: $(length(body))\r\nConnection: close\r\n\r\n")
         write(c, body)
         close(c)
     catch

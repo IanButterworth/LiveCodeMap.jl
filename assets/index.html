@@ -83,6 +83,9 @@
   #tip b { color: #e6edf3; }
   #scope { color: #58a6ff; text-decoration: none; }
   #status.ok { color: #3fb950; } #status.bad { color: #f85149; }
+  #gl, #follow { display: none; }
+  .three #gl, .three #follow { display: block; } .three #base { display: none; }
+  #wrap:fullscreen { background: #0b0d10; }
   #help { position: absolute; left: 8px; bottom: 6px; color: #7d8590; pointer-events: none; font-size: 11px;
     text-shadow: 0 0 4px #000; right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #filter { position: absolute; right: 8px; top: 6px; background: #1f6feb; color: #fff; padding: 2px 8px;
@@ -92,6 +95,10 @@
 <body>
 <div id="wrap">
   <div id="toolbar">
+    <div class="seg" id="dim">
+      <button data-v="2d" class="on" title="flat map">2D</button>
+      <button data-v="3d" title="fly over the map, where methods rise as they run">3D</button>
+    </div>
     <label title="how long heat lingers (half-life)">linger <input id="hl" type="range" min="0.05" max="3" step="0.05" value="0.5"> <span id="hlv"></span></label>
     <div class="seg" id="mode">
       <button data-v="self" class="on" title="time spent in the method itself">self</button>
@@ -104,11 +111,16 @@
       <button data-v="hold" title="stop fading: show the average since you pressed it">hold</button>
       <button data-v="pause" title="freeze the map; the timeline keeps going">pause</button>
     </div>
+    <div class="seg">
+      <button id="follow" title="let the camera follow the hottest method, or the pinned one">follow</button>
+      <button id="full" title="fill the screen with the map">full screen</button>
+    </div>
   </div>
   <canvas id="base"></canvas>
+  <canvas id="gl"></canvas>
   <canvas id="heat"></canvas>
   <div id="tip"></div>
-  <div id="help">scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper to the callee; a pinned method's callers are amber</div>
+  <div id="help"></div>
   <div id="filter"></div>
 </div>
 <div id="tlwrap"><canvas id="tl"></canvas></div>
@@ -135,10 +147,11 @@
   <div class="sec s-trig"><h2 title="the call that made Julia infer and compile, with everything compiled because of it">Compile triggers</h2>
   <div id="trig" class="list"></div></div>
 </div>
+<script src="view3d.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const baseC = $("base"), heatC = $("heat"), tlC = $("tl");
+const baseC = $("base"), heatC = $("heat"), tlC = $("tl"), glC = $("gl");
 const bctx = baseC.getContext("2d"), hctx = heatC.getContext("2d"), tctx = tlC.getContext("2d");
 const glow = document.createElement("canvas"), gctx = glow.getContext("2d");
 const gridC = document.createElement("canvas"), grctx = gridC.getContext("2d");  // one pixel per cell
@@ -183,6 +196,7 @@ let stacks = new Map();          // stack key -> {ids, cat, heat}, real stacks f
 let threadFilter = null;
 let halflife = 0.5, tickDt = 0.05, sampleRate = 0;
 let view = { s: 1, ox: 0, oy: 0 };
+let is3D = false, cellsDirty = true;
 const history = [];              // per tick: {t, dt, cats, threads: Map tid -> per-category counts}
 let clock = 0;
 
@@ -319,7 +333,7 @@ function finishLayout() {
     for (const ch of r.chunks) for (let s = ch.start; s < ch.start + ch.len; s++) grctx.fillRect(curve[2 * s], curve[2 * s + 1], 1, 1);
   });
   for (const n of nodes.values()) if (n.placed) paintCell(n);
-  needBase = true;
+  needBase = true; cellsDirty = true;
 }
 // Faint lines between neighbouring methods of one module that come from
 // different files. Free room gets none, so a file's run is not boxed in.
@@ -340,7 +354,7 @@ function fileLines(owner) {
 function paintCell(n) {
   const h = regions.get(n.top).hue;
   grctx.fillStyle = n.seen && opts.trail && n.kind !== 1 ? `hsl(${h} 45% 34%)` : `hsl(${h} 28% 17%)`;
-  grctx.fillRect(n.cx, n.cy, 1, 1);
+  grctx.fillRect(n.cx, n.cy, 1, 1); cellsDirty = true;
 }
 
 // ---- geometry: screen = origin + cell * cellPx
@@ -487,18 +501,27 @@ function frame(now) {
   // Follow the map's size as columns slide or the window changes.
   { const r = wrap.getBoundingClientRect(), d = DPR();
     if (Math.round(r.width * d) !== heatC.width || Math.round(r.height * d) !== heatC.height) resize(); }
-  if (needBase) drawBase();
-  const W = heatC.width, H = heatC.height, d = DPR();
-  hctx.clearRect(0, 0, W, H);
-  gctx.clearRect(0, 0, glow.width, glow.height);
   const key = opts.mode, hot = [];
+  for (const n of active) {
+    const s = share(heatOf(n, key));
+    if (s < 0.002 || !n.placed) continue;
+    n.v = intensity(s); hot.push(n);
+  }
+  hctx.clearRect(0, 0, heatC.width, heatC.height);
+  if (is3D) View3D.draw(hot, key, dt); else drawMap(hot, key);
+  drawTimeline();
+  if (now - lastSide > 250 && !sideHover) { lastSide = now; drawSide(hot); }
+  requestAnimationFrame(frame);
+}
+
+function drawMap(hot, key) {
+  if (needBase) drawBase();
+  const d = DPR();
+  gctx.clearRect(0, 0, glow.width, glow.height);
   if (curve) {
     const c = cellPx(), x0 = originX(), y0 = originY();
-    for (const n of active) {
-      const s = share(heatOf(n, key));
-      if (s < 0.002 || !n.placed) continue;
-      hot.push(n);
-      const v = intensity(s), col = heatColor(n, key, v);
+    for (const n of hot) {
+      const v = n.v, col = heatColor(n, key, v);
       const px = x0 + n.cx * c, py = y0 + n.cy * c, m = Math.max(c, 3 * d);
       hctx.fillStyle = css(col);
       hctx.fillRect(px + (c - m) / 2, py + (c - m) / 2, m, m);
@@ -510,48 +533,45 @@ function frame(now) {
     hctx.save(); hctx.globalCompositeOperation = "lighter"; hctx.filter = `blur(${10 * d}px)`;
     hctx.drawImage(glow, 0, 0); hctx.drawImage(glow, 0, 0); hctx.restore();
 
-    // Calls are drawn when enabled; those of the hovered or pinned method always stand out.
-    // Only the hottest are drawn, and calls into native code are dimmed, so busy maps stay readable.
-    const focus = hover || pinned, drawn = [];
-    for (const [k, e] of edgeHeat) {
-      const s = share(e);
-      const i = k.indexOf(","), a = +k.slice(0, i), b = +k.slice(i + 1);
-      const isFocus = focus && (a === focus.id || b === focus.id);
-      if (!(opts.edges && s >= 0.01) && !isFocus) continue;
-      const na = nodes.get(a), nb = nodes.get(b);
-      if (!na || !nb || !na.placed || !nb.placed) continue;
-      drawn.push({ s, na, nb, isFocus, out: isFocus && a === focus.id });
-    }
-    drawn.sort((p, q) => (p.isFocus - q.isFocus) || (p.s - q.s));   // brightest last, on top
-    const skip = Math.max(0, drawn.filter(e => !e.isFocus).length - MAXEDGES);
-    drawn.forEach(({ s, na, nb, isFocus, out }, j) => {
-      if (j < skip) return;
-      const ax = x0 + (na.cx + .5) * c, ay = y0 + (na.cy + .5) * c, bx = x0 + (nb.cx + .5) * c, by = y0 + (nb.cy + .5) * c;
-      const v = intensity(s), native = nb.kind === 1 && na.kind !== 1;
-      const a = isFocus ? 0.4 + 0.6 * v : (0.1 + 0.55 * v) * (native ? 0.4 : 1);
-      // For the focused method: amber for its callers, white-blue for what it calls.
-      const rgb = !isFocus ? [140, 200, 255] : out ? [200, 235, 255] : [255, 190, 90];
-      callLine(ax, ay, bx, by, (isFocus ? 3 + 3 * v : 1.6 + 2.8 * v) * d, rgb, a);
-    });
+    for (const { na, nb, rgb, a, w } of visibleCalls())
+      callLine(x0 + (na.cx + .5) * c, y0 + (na.cy + .5) * c, x0 + (nb.cx + .5) * c, y0 + (nb.cy + .5) * c, w * d, rgb, a);
     if (opts.comp) drawRings(c, x0, y0);
     drawTriggerLinks(c, x0, y0);
-    drawLabels(c, x0, y0);
+    drawLabels((x, y) => [x0 + (x + .5) * c, y0 + (y + .5) * c, c]);
     for (const n of [pinned, hover]) if (n && n.placed) {
       const m = Math.max(c, 6 * d) + 6 * d;
       hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
       hctx.strokeRect(x0 + (n.cx + .5) * c - m / 2, y0 + (n.cy + .5) * c - m / 2, m, m);
     }
   }
-  drawTimeline();
-  if (now - lastSide > 250 && !sideHover) { lastSide = now; drawSide(hot); }
-  requestAnimationFrame(frame);
+}
+
+// Calls are drawn when enabled; those of the hovered or pinned method always stand out.
+// Only the hottest are drawn, and calls into native code are dimmed, so busy maps stay readable.
+const MAXEDGES = 120;
+function visibleCalls() {
+  const focus = hover || pinned, drawn = [];
+  for (const [k, e] of edgeHeat) {
+    const s = share(e);
+    const i = k.indexOf(","), a = +k.slice(0, i), b = +k.slice(i + 1);
+    const isFocus = focus && (a === focus.id || b === focus.id);
+    if (!(opts.edges && s >= 0.01) && !isFocus) continue;
+    const na = nodes.get(a), nb = nodes.get(b);
+    if (!na || !nb || !na.placed || !nb.placed) continue;
+    const v = intensity(s), native = nb.kind === 1 && na.kind !== 1;
+    drawn.push({ s, na, nb, isFocus, w: isFocus ? 3 + 3 * v : 1.6 + 2.8 * v,
+      a: isFocus ? 0.4 + 0.6 * v : (0.1 + 0.55 * v) * (native ? 0.4 : 1),
+      // For the focused method: amber for its callers, white-blue for what it calls.
+      rgb: !isFocus ? [140, 200, 255] : a === focus.id ? [200, 235, 255] : [255, 190, 90] });
+  }
+  drawn.sort((p, q) => (p.isFocus - q.isFocus) || (p.s - q.s));   // brightest last, on top
+  return drawn.slice(Math.max(0, drawn.filter(e => !e.isFocus).length - MAXEDGES));
 }
 
 // A ring that shrinks and fades marks each method just compiled. Its size
 // grows with the compile time; its colour says whether inference or LLVM took longer.
 // A call from (ax, ay) to (bx, by): a curve that tapers from the caller to a
 // point at the callee and brightens towards it, so the direction reads without arrowheads.
-const MAXEDGES = 120;
 function callLine(ax, ay, bx, by, w, rgb, a) {
   const mx = (ax + bx) / 2 - (by - ay) * 0.15, my = (ay + by) / 2 + (bx - ax) * 0.15;
   const len = Math.hypot(bx - ax, by - ay); if (len < 1) return;
@@ -596,21 +616,26 @@ function triggerTotals() {
   return by;
 }
 // With a trigger in focus, or a method that is a trigger or was compiled,
-// draw dashed lines from each trigger to what it caused to be compiled.
-function drawTriggerLinks(c, x0, y0) {
-  const node = hover || pinned;
-  if (focusTrigger === null && !node) return;
-  const d = DPR(), links = [];
+// link each trigger to what it caused to be compiled.
+function triggerLinks() {
+  const node = hover || pinned, links = [];
+  if (focusTrigger === null && !node) return links;
   for (const [k, e] of triggerTotals()) {
     const def = trigDefs.get(k); if (!def || !def.stack.length) continue;
     const from = nodes.get(def.stack[0]); if (!from || !from.placed) continue;
     const all = focusTrigger === k || (focusTrigger === null && node.id === from.id);
-    for (const id of e.nodes) if (all || (focusTrigger === null && id === node.id)) links.push([from, nodes.get(id)]);
+    for (const id of e.nodes) if (all || (focusTrigger === null && id === node.id)) {
+      const to = nodes.get(id);
+      if (to && to.placed && to !== from) links.push([from, to]);
+    }
   }
+  return links;
+}
+function drawTriggerLinks(c, x0, y0) {
+  const d = DPR();
   hctx.save(); hctx.setLineDash([4 * d, 3 * d]); hctx.lineWidth = 1.2 * d;
   hctx.strokeStyle = "rgba(230,215,255,0.85)";
-  for (const [a, b] of links) {
-    if (!b || !b.placed || a === b) continue;
+  for (const [a, b] of triggerLinks()) {
     const ax = x0 + (a.cx + .5) * c, ay = y0 + (a.cy + .5) * c, bx = x0 + (b.cx + .5) * c, by = y0 + (b.cy + .5) * c;
     const mx = (ax + bx) / 2 + (by - ay) * 0.2, my = (ay + by) / 2 - (bx - ax) * 0.2;
     hctx.beginPath(); hctx.moveTo(ax, ay); hctx.quadraticCurveTo(mx, my, bx, by); hctx.stroke();
@@ -628,19 +653,22 @@ function label(text, x, y, size, color) {
   hctx.lineWidth = 3 * DPR(); hctx.strokeStyle = "rgba(5,6,8,0.85)"; hctx.strokeText(text, x, y);
   hctx.fillStyle = color; hctx.fillText(text, x, y);
 }
-function drawLabels(c, x0, y0) {
+// `at` turns a cell into its screen position and the size of a cell there, or null when out of view.
+function drawLabels(at) {
   const d = DPR(), W = heatC.width, H = heatC.height;
   hctx.textAlign = "center"; hctx.textBaseline = "middle"; hctx.lineJoin = "round";
   placedLabels = [];
   for (const r of [...regions.values()].sort((a, b) => b.n - a.n)) {
-    if (!r.n) continue;
+    const q = r.n && at(r.cx, r.cy); if (!q) continue;
+    const [x, y, c] = q;
     const size = Math.max(9, Math.min(14, 0.7 * Math.sqrt(r.n) * c / d)) * d;
     if (size < 10 * d && r.n < 30) continue;
-    label(r.name, x0 + (r.cx + .5) * c, y0 + (r.cy + .5) * c, size, `hsl(${r.hue} 55% 78% / 0.9)`);
+    label(r.name, x, y, size, `hsl(${r.hue} 55% 78% / 0.9)`);
   }
-  if (c > 3.5 * d) for (const f of fileLabels) {   // file names once files are big enough to read
-    if (c * Math.sqrt(f.n) < 45 * d) continue;
-    const x = x0 + (f.x + .5) * c, y = y0 + (f.y + .5) * c;
+  for (const f of fileLabels) {   // file names once files are big enough to read
+    const q = at(f.x, f.y); if (!q) continue;
+    const [x, y, c] = q;
+    if (c <= 3.5 * d || c * Math.sqrt(f.n) < 45 * d) continue;
     if (x < -100 || y < -20 || x > W + 100 || y > H + 20) continue;
     label(f.name, x, y, 9 * d, `hsl(${regions.get(f.top).hue} 25% 72% / 0.85)`);
   }
@@ -808,9 +836,11 @@ function drawCompiles() {
     const k = +el.dataset.k, def = trigDefs.get(k);
     el.onmouseenter = () => { focusTrigger = k; };
     el.onmouseleave = () => { focusTrigger = null; };
-    el.onclick = () => { if (def && def.stack.length) pinned = nodes.get(def.stack[0]); };
+    el.onclick = () => { if (def && def.stack.length) pinFromList(nodes.get(def.stack[0])); };
   }
 }
+
+function pinFromList(n) { pinned = n; if (is3D) View3D.flyTo(n); }
 
 function drawSide(hot) {
   const { acc, rounds } = recentCats(1);
@@ -848,7 +878,7 @@ function drawSide(hot) {
   for (const el of document.querySelectorAll("#hot .hot, #stack .stk[data-id], #comp .hot")) {
     el.onmouseenter = () => { hover = nodes.get(+el.dataset.id); };
     el.onmouseleave = () => { hover = null; };
-    el.onclick = () => { pinned = nodes.get(+el.dataset.id); };
+    el.onclick = () => pinFromList(nodes.get(+el.dataset.id));
   }
 
   for (const id of ["stack", "hot", "comp", "trig"]) { const el = $(id); el.classList.toggle("clipped", el.scrollHeight > el.clientHeight + 1); }
@@ -897,7 +927,7 @@ $("rside").addEventListener("click", (e) => {
 
 function resize() {
   const d = DPR();
-  for (const [c, el] of [[baseC, "wrap"], [heatC, "wrap"], [glow, "wrap"], [tlC, "tlwrap"]]) {
+  for (const [c, el] of [[baseC, "wrap"], [heatC, "wrap"], [glC, "wrap"], [glow, "wrap"], [tlC, "tlwrap"]]) {
     const r = $(el).getBoundingClientRect(); c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
   }
   needBase = true;
@@ -908,6 +938,7 @@ const wrap = $("wrap");
 function nodeAt(e) {
   if (!curve) return null;
   const r = wrap.getBoundingClientRect(), d = DPR(), c = cellPx();
+  if (is3D) return View3D.pick((e.clientX - r.left) * d, (e.clientY - r.top) * d);
   const x = Math.floor(((e.clientX - r.left) * d - originX()) / c), y = Math.floor(((e.clientY - r.top) * d - originY()) / c);
   if (x < 0 || y < 0 || x >= gridW || y >= gridH) return null;
   return nodes.get(cellNode[y * gridW + x]) || null;
@@ -916,25 +947,38 @@ let drag = null;
 wrap.addEventListener("wheel", (e) => {
   e.preventDefault();
   const r = wrap.getBoundingClientRect(), d = DPR(), mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d;
+  if (is3D) { View3D.zoom(Math.exp(e.deltaY * 0.002), mx, my); return; }
   const s2 = Math.min(80, Math.max(1, view.s * Math.exp(-e.deltaY * 0.002))), k = s2 / view.s;
   const bx = originX() - view.ox, by = originY() - view.oy;
   view.ox = mx - bx - (mx - bx - view.ox) * k; view.oy = my - by - (my - by - view.oy) * k; view.s = s2;
   if (view.s === 1) { view.ox = 0; view.oy = 0; }
   needBase = true;
 }, { passive: false });
-wrap.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, ox: view.ox, oy: view.oy, moved: false }; });
+wrap.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, ox: view.ox, oy: view.oy, moved: false, pan: e.button === 2 || e.shiftKey }; });
+wrap.addEventListener("contextmenu", (e) => { if (is3D) e.preventDefault(); });
 addEventListener("mouseup", (e) => {
   if (drag && !drag.moved && e.target.closest && e.target.closest("#wrap")) pinned = nodeAt(e);
   drag = null;
 });
-wrap.addEventListener("dblclick", () => { view = { s: 1, ox: 0, oy: 0 }; needBase = true; });
+wrap.addEventListener("dblclick", (e) => {
+  if (is3D) { const n = nodeAt(e); if (n) View3D.flyTo(n); else View3D.home(); return; }
+  view = { s: 1, ox: 0, oy: 0 }; needBase = true;
+});
+let mouse = null;   // where the pointer is over the map, to look again when the 3D camera moves
 wrap.addEventListener("mousemove", (e) => {
   const d = DPR();
+  mouse = { clientX: e.clientX, clientY: e.clientY };
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    if (drag.moved) { view.ox = drag.ox + dx * d; view.oy = drag.oy + dy * d; needBase = true; }
+    if (is3D) {
+      if (drag.moved) View3D.orbit((e.clientX - drag.px) * d, (e.clientY - drag.py) * d, drag.pan);
+      drag.px = e.clientX; drag.py = e.clientY;
+    } else if (drag.moved) { view.ox = drag.ox + dx * d; view.oy = drag.oy + dy * d; needBase = true; }
   }
+  showTip(mouse);
+});
+function showTip(e) {
   const n = nodeAt(e), tip = $("tip");
   hover = n;
   if (!n) { tip.style.display = "none"; return; }
@@ -946,8 +990,8 @@ wrap.addEventListener("mousemove", (e) => {
   const r = wrap.getBoundingClientRect();
   tip.style.left = Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 4) + "px";
   tip.style.top = Math.min(e.clientY - r.top + 14, r.height - tip.offsetHeight - 4) + "px";
-});
-wrap.addEventListener("mouseleave", () => { $("tip").style.display = "none"; hover = null; });
+}
+wrap.addEventListener("mouseleave", () => { $("tip").style.display = "none"; hover = null; mouse = null; });
 
 tlC.addEventListener("click", (e) => {
   const g = tlC.laneGeom; if (!g) return;
@@ -982,11 +1026,32 @@ for (const b of document.querySelectorAll("#opts button")) b.onclick = () => {
   }
 };
 addEventListener("keydown", (e) => {
+  if (is3D && e.target.type !== "range" && !e.metaKey && !e.ctrlKey && !e.altKey && View3D.key(e.code, true)) e.preventDefault();
   if (e.key === " ") { e.preventDefault(); $("opts").querySelector('[data-v="pause"]').click(); }
   if (e.key === "Escape") { pinned = null; setThread(null); }
 });
+addEventListener("keyup", (e) => View3D.key(e.code, false));
+addEventListener("blur", () => View3D.releaseKeys());
+
+// The address keeps the choice of view, so a reload or a bookmark opens the same one.
+function setView(three) {
+  is3D = three && View3D.start();
+  document.body.classList.toggle("three", is3D);
+  for (const b of document.querySelectorAll("#dim button")) b.classList.toggle("on", (b.dataset.v === "3d") === is3D);
+  if (three && !is3D) { const b = $("dim").querySelector('[data-v="3d"]'); b.disabled = true; b.title = "this browser has no WebGL 2"; }
+  $("help").textContent = is3D
+    ? "drag to look around, shift- or right-drag to pan, scroll to zoom, WASD to fly, double-click to go to a method · height and brightness are time; pulses run from caller to callee"
+    : "scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper to the callee; a pinned method's callers are amber";
+  window.history.replaceState(null, "", is3D ? "#3d" : location.pathname);
+  $("tip").style.display = "none"; hover = null; needBase = true;
+}
+for (const b of document.querySelectorAll("#dim button")) b.onclick = () => setView(b.dataset.v === "3d");
+$("follow").onclick = () => View3D.follow(!View3D.following());
+$("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else wrap.requestFullscreen(); };
+document.addEventListener("fullscreenchange", () => $("full").classList.toggle("on", !!document.fullscreenElement));
 
 resize();
+setView(location.hash === "#3d");
 connect();
 requestAnimationFrame(frame);
 </script>

@@ -105,9 +105,13 @@ end
         l = readline(browser)
     end
     @test l == "data: {\"t\":\"tick\",\"dt\":0.05}"
-    page = connect(hport)
-    write(page, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-    @test occursin("LiveCodeMap", read(page, String))
+    for (path, type, text) in (("/", "text/html", "<title>LiveCodeMap"), ("/view3d.js", "text/javascript", "const View3D"))
+        page = connect(hport)
+        write(page, "GET $path HTTP/1.1\r\nHost: x\r\n\r\n")
+        response = read(page, String)
+        @test occursin("Content-Type: $type", response)
+        @test occursin(text, response)
+    end
     close(agent); close(browser)
     kill(server)
 end
