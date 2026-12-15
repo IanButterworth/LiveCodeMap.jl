@@ -57,6 +57,7 @@
   #toolbar label { margin: 0; white-space: nowrap; color: #7d8590; }
   #toolbar input[type=range] { width: 80px; }
   h1 { font-size: 13px; margin: 0 0 4px; color: #e6edf3; }
+  h1 a { color: inherit; text-decoration: none; } h1 a:hover { text-decoration: underline; }
   h2 { font-size: 11px; margin: 9px 0 3px; color: #7d8590; font-weight: normal; text-transform: uppercase; letter-spacing: .06em; }
   .row { display: flex; justify-content: space-between; gap: 8px; }
   .muted { color: #7d8590; }
@@ -127,7 +128,7 @@
 <div id="tlwrap"><canvas id="tl"></canvas></div>
 <div id="side" class="side">
   <button class="fold" id="lfold" title="hide this column">‹</button>
-  <div class="row" style="padding-right:12px"><h1>LiveCodeMap.jl</h1><span id="status" class="bad">waiting for data</span></div>
+  <div class="row" style="padding-right:12px"><h1><a href="https://github.com/IanButterworth/LiveCodeMap.jl" target="_blank" rel="noopener" title="open the repository on GitHub">LiveCodeMap.jl</a></h1><span id="status" class="bad">waiting for data</span></div>
   <div class="muted" id="stats"></div>
   <div id="info" class="muted"></div>
 
