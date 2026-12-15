@@ -45,6 +45,7 @@ mutable struct State
     nodes::Vector{Any}                   # all nodes, as tuples, for (re)sending
     nsent::Int
     cat::Vector{Int8}                    # per node
+    kind::Vector{Int8}                   # per node
     idle::Set{Int32}
     ip_nodes::Dict{UInt,Vector{Int32}}   # ip => node ids, innermost first
     world::UInt
@@ -57,14 +58,17 @@ mutable struct State
     selfc::Dict{NTuple{3,Int32},Int32}   # (node, thread, category) => count
     inclc::Dict{NTuple{3,Int32},Int32}
     edges::Dict{Tuple{Int32,Int32},Int32}
-    stacks::Dict{UInt,Tuple{Int32,Int8,Int32,Vector{Int32}}}  # hash => (count, category, thread, stack)
-    # compile events
+    path::Vector{Int32}
+    leaves::Dict{NTuple{3,Int32},Int32}  # (call path, thread, category) => count
+    # Call paths, as a tree that is sent once and then counted by number.
+    tree::Dict{Tuple{Int32,Int32},Int32} # (path of the caller or 0, node) => path
+    newpaths::Vector{Int32}              # caller, node, caller, node, ... not sent yet
 end
 State() = State(nothing, nothing, false, 0.05, 0.001, C_NULL, 0, C_NULL, Set{Int32}(),
-    IdDict{Any,Int32}(), Dict{Tuple{String,String},Int32}(), Any[], 0, Int8[], Set{Int32}(),
+    IdDict{Any,Int32}(), Dict{Tuple{String,String},Int32}(), Any[], 0, Int8[], Int8[], Set{Int32}(),
     Dict{UInt,Vector{Int32}}(), UInt(0), 0.0, IdDict{Module,Int}(), UInt[], Int32[], Set{Int32}(),
     Dict{NTuple{3,Int32},Int32}(), Dict{NTuple{3,Int32},Int32}(), Dict{Tuple{Int32,Int32},Int32}(),
-    Dict{UInt,Tuple{Int32,Int8,Int32,Vector{Int32}}}())
+    Int32[], Dict{NTuple{3,Int32},Int32}(), Dict{Tuple{Int32,Int32},Int32}(), Int32[])
 
 const S = State()
 
@@ -72,6 +76,7 @@ jsonstr(io, s) = (print(io, '"'); escape_string(io, String(s), "\""); print(io, 
 
 function newnode!(cat, kind, top, mod, file, line, name)
     push!(S.cat, cat)
+    push!(S.kind, kind)
     id = Int32(length(S.cat))
     push!(S.nodes, (id, kind, top, mod, file, line, name))
     return id
@@ -255,7 +260,23 @@ function scan_methods!()
 end
 
 const META = Profile.nmeta + 1   # metadata words plus the trailing NULL
-const MAXSTACK = 256
+# The tree of call paths starts again when it gets this big, which bounds memory
+# here, in the server and in the browser.
+const MAXPATHS = 100_000
+
+# Number the call path of the sample in `S.path`, which is innermost first.
+function callpath!()
+    at = Int32(0)
+    for k in length(S.path):-1:1
+        key = (at, S.path[k])
+        at = get(S.tree, key, Int32(0))
+        if at == 0
+            push!(S.newpaths, key[1], key[2])
+            at = S.tree[key] = Int32(length(S.tree) + 1)
+        end
+    end
+    return at
+end
 
 # Count the complete sample blocks in data[1:n]. Returns the number of samples
 # kept and the index of the last block end, so a partial block is read next time.
@@ -298,12 +319,23 @@ function process!(data::Vector{UInt}, n::Int, skip_task::UInt)
         selfkey = (stack[1], tid, Int32(cat))
         S.selfc[selfkey] = get(S.selfc, selfkey, Int32(0)) + Int32(1)
         empty!(S.seen)
+        empty!(S.path)
         for k in eachindex(stack)
             id = stack[k]
             if !(id in S.seen)
                 push!(S.seen, id)
                 key = (id, tid, Int32(cat))
                 S.inclc[key] = get(S.inclc, key, Int32(0)) + Int32(1)
+                # A call path has each method once, at its innermost call, so recursion
+                # can't make endless paths. Native frames between Julia methods are left
+                # out, and so is the inside of the compiler.
+                if k == 1 || S.kind[id] != KIND_NATIVE
+                    if length(S.path) > 1 && S.cat[id] == CAT_INFER && S.cat[S.path[end]] == CAT_INFER
+                        S.path[end] = id
+                    else
+                        push!(S.path, id)
+                    end
+                end
             end
             if k < length(stack)
                 caller = stack[k+1]
@@ -312,9 +344,8 @@ function process!(data::Vector{UInt}, n::Int, skip_task::UInt)
                 S.edges[e] = get(S.edges, e, Int32(0)) + Int32(1)
             end
         end
-        h = hash(stack, hash(tid))
-        st = get(S.stacks, h, nothing)
-        S.stacks[h] = st === nothing ? (Int32(1), cat, tid, stack[1:min(end, MAXSTACK)]) : (st[1] + Int32(1), st[2], st[3], st[4])
+        leaf = (callpath!(), tid, Int32(cat))
+        S.leaves[leaf] = get(S.leaves, leaf, Int32(0)) + Int32(1)
     end
     return nsamples, start - 1
 end
@@ -611,6 +642,16 @@ function sendnodes(io)
     S.nsent = length(S.nodes)
 end
 
+# New call paths, numbered on from `base`: the number of the caller's path, or 0, and
+# the node. A `base` of 1 starts a new tree.
+function sendpaths(io)
+    isempty(S.newpaths) && return
+    print(io, "{\"t\":\"paths\",\"base\":", length(S.tree) - length(S.newpaths) ÷ 2 + 1, ",\"paths\":[")
+    join(io, S.newpaths, ',')
+    println(io, "]}")
+    empty!(S.newpaths)
+end
+
 function tick!(io::IO, skip_task::UInt, dt::Float64)
     # Something else (a buffer-full stop, a user's `@profile`) may have stopped the timer.
     Profile.is_running() || Profile.start_timer()
@@ -620,6 +661,7 @@ function tick!(io::IO, skip_task::UInt, dt::Float64)
         scan_methods!()
     end
     sendnodes(io)
+    sendpaths(io)
     print(io, "{\"t\":\"tick\",\"dt\":", round(dt; digits=4), ",\"n\":", nsamples, ",\"rounds\":", ROUNDS[], ",\"self\":[")
     ROUNDS[] = 0
     writecounts(io, S.selfc)
@@ -632,20 +674,15 @@ function tick!(io::IO, skip_task::UInt, dt::Float64)
         print(io, a, ',', b, ',', c)
         first = false
     end
-    # the few most common whole stacks, innermost frame first
-    print(io, "],\"stacks\":[")
-    top = sort!(collect(values(S.stacks)); by = x -> x[1], rev = true)
-    for (i, (c, cat, tid, st)) in enumerate(Iterators.take(top, 8))
-        i > 1 && print(io, ',')
-        print(io, '[', c, ',', cat, ',', tid, ",[")
-        join(io, st, ',')
-        print(io, "]]")
-    end
+    # per call path: [path, thread, category, samples]
+    print(io, "],\"leaves\":[")
+    writecounts(io, S.leaves)
     print(io, ']')
     writememory(io)
     writecompiles(io)
     println(io, '}')
-    empty!(S.selfc); empty!(S.inclc); empty!(S.edges); empty!(S.stacks)
+    empty!(S.selfc); empty!(S.inclc); empty!(S.edges); empty!(S.leaves)
+    length(S.tree) > MAXPATHS && empty!(S.tree)
     return
 end
 
@@ -722,6 +759,7 @@ function start_agent(sock::TCPSocket, delay, interval, nbuf, compiles)
     S.delay = delay
     S.cursor = 0
     S.nsent = 0  # a new connection gets the whole map
+    empty!(S.tree); empty!(S.newpaths)
     ROUND_TID[] = UInt(tid)
     ROUNDS[] = 0
     GCNUM[] = Base.gc_num()
@@ -778,6 +816,7 @@ precompile(process!, (Vector{UInt}, Int, UInt))
 precompile(ip_nodes, (UInt,))
 precompile(scan_methods!, ())
 precompile(sendnodes, (IOBuffer,))
+precompile(sendpaths, (IOBuffer,))
 precompile(writecompiles, (IOBuffer,))
 precompile(writememory, (IOBuffer,))
 precompile(compiles!, (Float64,))

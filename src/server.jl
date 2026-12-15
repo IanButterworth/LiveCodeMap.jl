@@ -7,7 +7,7 @@ const ASSETS = joinpath(dirname(@__DIR__), "assets")
 
 mutable struct Hub
     lock::ReentrantLock
-    maplines::Vector{String}          # "hello" and "nodes" messages, replayed to new browsers
+    maplines::Vector{String}          # "hello", "nodes" and "paths" messages, replayed to new browsers
     # Each browser has its own queue and writer task, so a slow or frozen tab
     # can't hold up reading from the agent.
     clients::Dict{TCPSocket,Channel{String}}
@@ -41,7 +41,9 @@ end
 
 function broadcast_line(hub::Hub, line::String)
     @lock hub.lock begin
-        (startswith(line, "{\"t\":\"nodes\"") || startswith(line, "{\"t\":\"hello\"")) && push!(hub.maplines, line)
+        # The agent has started its call paths again, so the old ones are no longer needed.
+        startswith(line, "{\"t\":\"paths\",\"base\":1,") && filter!(!startswith("{\"t\":\"paths\""), hub.maplines)
+        any(t -> startswith(line, "{\"t\":\"$t\""), ("hello", "nodes", "paths")) && push!(hub.maplines, line)
         for (c, ch) in hub.clients
             isopen(ch) || continue
             # A browser that falls this far behind is dropped; its writer task removes it.

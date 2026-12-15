@@ -57,12 +57,28 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
                 for m in eachmatch(r"\"compiles\":\[([^\]]+)\]", l)]
     @test any(c -> any(>(0), c[3:4:end]), compiles)
     @test any(c -> any(>(0), c[4:4:end]), compiles)
+    # Call paths are numbered without gaps, and each tick counts all its samples on them.
+    paths = Int[]
+    for l in filter(startswith("{\"t\":\"paths\""), lines)
+        @test parse(Int, match(r"\"base\":(\d+)", l)[1]) == length(paths) ÷ 2 + 1
+        append!(paths, parse.(Int, split(match(r"\"paths\":\[([^\]]+)\]", l)[1], ',')))
+    end
+    samples(l, field) = [parse.(Int, split(s, ',')) for s in (match(Regex("\"$field\":\\[([^\\]]*)\\]"), l)[1],) if !isempty(s)]
+    for l in ticks, c in samples(l, "leaves")
+        @test sum(c[4:4:end]) == parse(Int, match(r"\"n\":(\d+)", l)[1])
+        @test all(p -> 1 <= p <= length(paths) ÷ 2, c[1:4:end])
+    end
+    @test all(i -> paths[2i-1] < i, 1:length(paths)÷2)
     # `driver` is reported as what triggered compiling `crunch` and its callees
     driver = only(m[1] for l in lines for m in eachmatch(r"\[(\d+),0,\"Main\",\"Main\",\"[^\"]*\",\d+,\"driver\"\]", l))
     trig = [m[1] for l in ticks for m in eachmatch(Regex("\\[(\\d+),\"\",\\[$driver[,\\]]"), l)]
     @test !isempty(trig)
     trigsecs = [m[1] for l in ticks for m in eachmatch(r"\"triggers\":(\[.*\])\}$", l)]
     @test any(s -> any(k -> occursin(Regex("\\[$k,\\d+,[1-9]"), s), trig), trigsecs)
+    # ... and most samples are on call paths that go through it
+    through(p) = p != 0 && (paths[2p] == parse(Int, driver) || through(paths[2p-1]))
+    counts = reduce(vcat, (c for l in ticks for c in samples(l, "leaves")))
+    @test sum(counts[i+3] for i in 1:4:length(counts) if through(counts[i])) > sum(counts[4:4:end]) / 2
 end
 
 @testset "agent needs a spare interactive thread" begin
@@ -70,6 +86,13 @@ end
     proc = run(pipeline(ignorestatus(julia("2", "using LiveCodeMap; LiveCodeMap.start()")); stderr = out))
     @test !success(proc)
     @test occursin("interactive thread", String(take!(out)))
+end
+
+@testset "restarted call paths replace the old ones" begin
+    hub = LiveCodeMap.Hub()
+    lines = ["{\"t\":\"nodes\",\"nodes\":[]}"; ["{\"t\":\"paths\",\"base\":$b,\"paths\":[0,1]}" for b in (1, 2, 1)]]
+    foreach(l -> LiveCodeMap.broadcast_line(hub, l), lines)
+    @test hub.maplines == lines[[1, 4]]
 end
 
 @testset "server relays to browsers" begin
