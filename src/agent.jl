@@ -741,6 +741,11 @@ function start_agent(sock::TCPSocket, delay, interval, nbuf, compiles)
     S.sock = sock
     # A new connection starts its numbering of triggers again.
     reset_compiles!(compiles)
+    # The first lookup in the system image reads its debug info, which takes seconds
+    # when the file is not cached. Do it now, so that it can't hold up the first tick.
+    for ip in backtrace()
+        ip isa Ptr && ip_nodes(UInt(ip))
+    end
     Profile.clear()
     Profile.start_timer()
     schedule(t)
