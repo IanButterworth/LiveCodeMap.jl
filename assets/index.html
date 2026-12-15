@@ -56,7 +56,20 @@
   #toolbar label { margin: 0; white-space: nowrap; color: #7d8590; }
   #toolbar .seg > span { color: #7d8590; align-self: center; }
   #toolbar input[type=range] { width: 100px; vertical-align: middle; }
-  .pop { position: relative; }
+  /* A choice of one: the options share a frame, and the chosen one is filled in. */
+  .either { display: flex; background: #0b0d10; border: 1px solid #3d444d; border-radius: 6px; padding: 1px; }
+  #toolbar .either button { background: none; border: 0; border-radius: 4px; color: #9aa4af; padding: 2px 8px; }
+  #toolbar .either button:hover { color: #e6edf3; }
+  #toolbar .either button.on { background: #1f6feb; color: #fff; }
+  .pop, #which { position: relative; }
+  #hint { position: absolute; top: calc(100% + 8px); left: 0; width: 262px; box-sizing: border-box; padding: 5px 8px; font-size: 10.5px; line-height: 1.35;
+    background: #161b22; border: 1px solid #30363d; border-radius: 5px; color: #c9d1d9;
+    opacity: 0; visibility: hidden; transition: opacity .6s ease, visibility .6s; }
+  #hint.show { opacity: .6; visibility: visible; }
+  #hint.show:hover, #hint.show[data-only] { opacity: 1; transition-duration: .2s; }
+  #hint p { margin: 0; } #hint p + p { margin-top: 3px; } #hint b { color: #fff; }
+  #hint[data-only="ran"] p[data-v="all"], #hint[data-only="all"] p[data-v="ran"] { display: none; }
+  #hint[data-only] p { margin: 0; }
   .pop summary { list-style: none; cursor: pointer; background: #161b22; border: 1px solid #30363d; border-radius: 4px; }
   .pop summary::-webkit-details-marker { display: none; }
   .pop[open] summary { border-color: #1f6feb; color: #e6edf3; }
@@ -113,18 +126,22 @@
 <body>
 <div id="stage">
   <div id="toolbar">
-    <div class="seg" id="dim">
+    <div class="seg"><div class="either" id="dim">
       <button data-v="2d" class="on" title="flat map">2D</button>
       <button data-v="3d" title="fly over the map, where methods rise as they run">3D</button>
-    </div>
-    <div class="seg" id="which"><span>map of</span>
-      <button data-v="ran" class="on" title="only code that has run or been compiled, so it gets the whole map; it grows as more code runs">code that ran</button>
-      <button data-v="all" title="every method loaded, each in a fixed place">all loaded code</button>
-    </div>
-    <div class="seg" id="mode"><span>heat</span>
+    </div></div>
+    <div class="seg"><span>map of</span><div class="either" id="which">
+      <button data-v="ran" class="on">code that ran</button>
+      <button data-v="all">all loaded code</button>
+      <div id="hint">
+        <p data-v="ran"><b>Code that ran:</b> methods appear when first seen running or being compiled, so the map fills in as the profiler catches them. It isn't code loading.</p>
+        <p data-v="all"><b>All loaded code:</b> every method, lighter once seen running.</p>
+      </div>
+    </div></div>
+    <div class="seg"><span>heat</span><div class="either" id="mode">
       <button data-v="self" class="on" title="time spent in the method itself">in method</button>
       <button data-v="incl" title="time in the method and everything it calls">with callees</button>
-    </div>
+    </div></div>
     <details class="pop"><summary title="what is drawn on the map">show ▾</summary><div id="opts">
       <label><input type="checkbox" data-v="edges" checked> calls between methods</label>
       <label><input type="checkbox" data-v="names" checked> names of the hottest methods</label>
@@ -631,6 +648,7 @@ function frame(now) {
   { const r = wrap.getBoundingClientRect(), d = DPR();
     if (Math.round(r.width * d) !== heatC.width || Math.round(r.height * d) !== heatC.height) resize(); }
   if (stale && now - lastLayout > 1000) relayout();
+  if (curve && !hinted) { hinted = true; showHint(null, 15000); }
   const key = opts.mode, hot = [];
   for (const n of active) {
     const s = share(heatOf(n, key));
@@ -1384,6 +1402,20 @@ function choose(id, set) {
 }
 choose("mode", (v) => { opts.mode = v; drawKey(); lastLists = 0; });
 choose("which", (v) => { opts.map = v; view = { s: 1, ox: 0, oy: 0 }; aspect = 0; relayout(); });
+// What the two maps show: each on hover, and both for a while once there is a map to explain.
+let hintTimer = null, hinted = false;
+function showHint(only, ms) {
+  clearTimeout(hintTimer);
+  if (only) $("hint").dataset.only = only; else delete $("hint").dataset.only;
+  $("hint").classList.add("show");
+  if (ms) hintTimer = setTimeout(hideHint, ms);
+}
+function hideHint() { clearTimeout(hintTimer); $("hint").classList.remove("show"); }
+for (const b of document.querySelectorAll("#which button")) { b.onmouseenter = () => showHint(b.dataset.v); b.onmouseleave = () => { hintTimer = setTimeout(hideHint, 200); }; }
+// It stays while the pointer is on it.
+$("hint").onmouseenter = () => clearTimeout(hintTimer);
+$("hint").onmouseleave = () => { hintTimer = setTimeout(hideHint, 600); };
+addEventListener("mousedown", hideHint);
 for (const b of document.querySelectorAll("#opts input[data-v]")) b.onchange = () => { opts[b.dataset.v] = b.checked; };
 for (const b of document.querySelectorAll("#time button")) b.onclick = () => {
   opts[b.dataset.v] = !opts[b.dataset.v]; b.classList.toggle("on", opts[b.dataset.v]);
