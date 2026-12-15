@@ -452,11 +452,16 @@ void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * .55;
   function drawOverlay(hot) {
     const d = DPR();
     drawLabels((x, y) => project(x + 0.5, RAN, y + 0.5));
+    drawThreads((t) => {
+      const to = height(t.at); t.h = t.h === undefined ? to : t.h + (to - t.h) * 0.2;
+      return project(t.x + 0.5, t.h, t.y + 0.5);
+    });
+    const tagged = new Set(opts.threads ? [...threads.values()].map(t => t.at) : []);
     const named = [...hot].sort((a, b) => b.v - a.v).slice(0, 6).filter(n => n.v > 0.35);
     for (const n of new Set([hover, pinned, ...named])) {
       if (!n || !n.placed) continue;
       const q = project(n.cx + 0.5, height(n), n.cy + 0.5); if (!q) continue;
-      const marked = n === hover || n === pinned, up = (marked ? 26 : 10) * d;
+      const marked = n === hover || n === pinned, up = (marked ? 26 : 10) * d + (tagged.has(n) ? 16 * d : 0);
       if (marked) {
         hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
         hctx.beginPath(); hctx.moveTo(q[0], q[1]); hctx.lineTo(q[0], q[1] - up + 8 * d); hctx.stroke();

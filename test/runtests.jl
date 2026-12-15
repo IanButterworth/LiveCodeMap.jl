@@ -24,6 +24,8 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
             end
         end
         driver()
+        GC.gc()
+        sleep(0.2)
         LiveCodeMap.stop()
         """
     log = tempname()
@@ -45,6 +47,10 @@ julia(threads, code) = `$(Base.julia_cmd()) --startup-file=no --project=$PROJECT
     @test any(l -> occursin(r"\"rounds\":[1-9]", l), ticks)
     @test any(l -> !occursin("\"self\":[]", l), ticks)
     @test any(l -> !occursin("\"compiles\":[]", l), ticks)
+    memory = [parse.(Float64, split(match(r"\"memory\":\[([^\]]+)\]", l)[1], ',')) for l in ticks]
+    @test all(m -> length(m) == 6 && m[1] > 0 && m[2] >= 0 && m[6] > 0, memory)
+    @test sum(m -> m[2], memory) > 10^6
+    @test any(m -> m[3] >= 1 && m[4] >= 1 && m[5] > 0, memory)   # the full collection at the end
     # entries are [node, count, inference ms, LLVM ms]; LLVM time arrives
     # after inference, and only for code that is not inlined
     compiles = [parse.(Float64, split(m[1], ',')) for l in ticks

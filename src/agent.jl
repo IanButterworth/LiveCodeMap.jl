@@ -582,6 +582,21 @@ function writecompiles(io)
     empty!(CM.bynode); empty!(CM.bytrigger)
 end
 
+# Memory counters at the last tick, to report what changed since.
+const GCNUM = Ref{Base.GC_Num}()
+
+# [live heap bytes, then since the last tick: bytes allocated, collections, full
+# collections, ms spent collecting; process memory in bytes]
+function writememory(io)
+    num = Base.gc_num()
+    d = Base.GC_Diff(num, GCNUM[])
+    GCNUM[] = num
+    rss = Ref{Csize_t}(0)
+    @ccall uv_resident_set_memory(rss::Ref{Csize_t})::Cint
+    print(io, ",\"memory\":[", Base.gc_live_bytes(), ',', d.allocd, ',', d.pause, ',', d.full_sweep, ',',
+          round(d.total_time / 1e6; digits=2), ',', Int(rss[]), ']')
+end
+
 function sendnodes(io)
     S.nsent == length(S.nodes) && return
     print(io, "{\"t\":\"nodes\",\"nodes\":[")
@@ -627,6 +642,7 @@ function tick!(io::IO, skip_task::UInt, dt::Float64)
         print(io, "]]")
     end
     print(io, ']')
+    writememory(io)
     writecompiles(io)
     println(io, '}')
     empty!(S.selfc); empty!(S.inclc); empty!(S.edges); empty!(S.stacks)
@@ -708,6 +724,7 @@ function start_agent(sock::TCPSocket, delay, interval, nbuf, compiles)
     S.nsent = 0  # a new connection gets the whole map
     ROUND_TID[] = UInt(tid)
     ROUNDS[] = 0
+    GCNUM[] = Base.gc_num()
     S.running = true
     io = IOBuffer()
     print(io, "{\"t\":\"hello\",\"delay\":", delay, ",\"main\":", Threads.threadid(), ",\"agent\":", tid,
@@ -757,6 +774,7 @@ precompile(ip_nodes, (UInt,))
 precompile(scan_methods!, ())
 precompile(sendnodes, (IOBuffer,))
 precompile(writecompiles, (IOBuffer,))
+precompile(writememory, (IOBuffer,))
 precompile(compiles!, (Float64,))
 precompile(llvm!, (Float64,))
 precompile(trigger!, (Core.CodeInstance, Core.SimpleVector))

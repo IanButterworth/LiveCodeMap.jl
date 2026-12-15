@@ -7,7 +7,7 @@
   /* Registered so the columns can slide open and shut. */
   @property --left { syntax: "<length>"; inherits: true; initial-value: 270px; }
   @property --right { syntax: "<length>"; inherits: true; initial-value: 270px; }
-  :root { color-scheme: dark; --left: 270px; --right: 270px; --tl: 132px;
+  :root { color-scheme: dark; --left: 270px; --right: 270px; --tl: 172px;
     transition: --left .28s ease, --right .28s ease; }
   html, body { margin: 0; height: 100%; background: #0b0d10; color: #c9d1d9;
     font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
@@ -50,7 +50,7 @@
   #cats { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
   #cats .cat { position: relative; overflow: hidden; white-space: nowrap; }
   #cats .cat .bar { position: absolute; inset: auto auto 0 0; height: 2px; }
-  #toolbar { position: absolute; left: 8px; top: 6px; display: flex; gap: 6px; align-items: center; z-index: 4;
+  #toolbar { position: absolute; left: 8px; top: 6px; display: flex; flex-wrap: wrap; max-width: calc(100% - 30px); gap: 6px; align-items: center; z-index: 4;
     background: #0f1216e6; border: 1px solid #222831; border-radius: 6px; padding: 3px 6px; }
   #toolbar .seg { margin: 0; }
   #toolbar .seg button { flex: none; padding: 2px 7px; }
@@ -108,6 +108,7 @@
       <button data-v="edges" class="on" title="draw calls between methods">calls</button>
       <button data-v="trail" class="on" title="brighten methods that have run">ever run</button>
       <button data-v="comp" class="on" title="ring each method as it is compiled">compiles</button>
+      <button data-v="threads" class="on" title="mark the method each thread is in">threads</button>
       <button data-v="hold" title="stop fading: show the average since you pressed it">hold</button>
       <button data-v="pause" title="freeze the map; the timeline keeps going">pause</button>
     </div>
@@ -132,6 +133,7 @@
 
   <h2>Last second, <a id="scope" href="#" title="switch between the main thread and all threads">main thread</a></h2>
   <div id="cats"></div>
+  <div id="mem" class="muted"></div>
 
   <div class="sec s-stack"><h2><span>Hottest stack</span><span id="stackpct" class="r"></span></h2>
   <div id="stack" class="list muted">nothing running</div></div>
@@ -167,7 +169,7 @@ const CATS = [
   { name: "parsing + lowering", short: "lower", rgb: [240, 220, 80] },
   { name: "waiting (blocked)", short: "wait", rgb: [130, 140, 155] },
 ];
-const WAIT = 6;
+const GC = 3, WAIT = 6;
 const NC = CATS.length;
 const css = (rgb, a = 1) => `rgba(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0},${a})`;
 
@@ -181,7 +183,7 @@ let hello = null;
 let edgeHeat = new Map();        // "a,b" -> heat
 let active = new Set();          // nodes with heat
 let nSeen = 0, needBase = true, pinned = null, hover = null;
-let opts = { mode: "self", edges: true, trail: true, comp: true, pause: false, hold: false };
+let opts = { mode: "self", edges: true, trail: true, comp: true, threads: true, pause: false, hold: false };
 // Compile events: per tick, [node, specializations, inference ms, LLVM ms], kept for the side panel and timeline.
 let compHist = [];               // {t, list}
 let rings = new Map();           // node -> {t, inf, cg}: methods to ring on the map
@@ -194,6 +196,7 @@ let catOn = CATS.map((c, i) => i !== WAIT);
 let scope = "main";             // "Doing now": main thread or all threads
 let stacks = new Map();          // stack key -> {ids, cat, heat}, real stacks from the agent
 let threadFilter = null;
+let threads = new Map();         // tid -> {heat: node -> recent samples, at: node, cat, x, y, last}
 let halflife = 0.5, tickDt = 0.05, sampleRate = 0;
 let view = { s: 1, ox: 0, oy: 0 };
 let is3D = false, cellsDirty = true;
@@ -393,7 +396,8 @@ function onMessage(m) {
   if (m.t === "reset") {
     nodes = new Map(); batches = []; regions = new Map(); curve = null; edgeHeat = new Map(); active = new Set();
     nSeen = 0; pinned = null; history.length = 0; needBase = true; hello = null; aspect = 0; clock = 0; stacks = new Map();
-    compHist = []; rings = new Map(); trigDefs = new Map(); trigHist = []; focusTrigger = null; return;
+    compHist = []; rings = new Map(); trigDefs = new Map(); trigHist = []; focusTrigger = null;
+    threads = new Map(); return;
   }
   if (m.t === "hello") { hello = m; return; }
   if (m.t === "nodes") {
@@ -410,7 +414,7 @@ function onMessage(m) {
   // A thread is sampled once per round of the sampler, which takes longer than the delay.
   const per = m.rounds > 0 ? m.rounds : tickDt / ((hello && hello.delay) || 0.001);
   sampleRate = 0.8 * sampleRate + 0.2 * (per / tickDt);
-  const h = { t: clock, dt: tickDt, rounds: per, cats: new Float32Array(NC), threads: new Map() };
+  const h = { t: clock, dt: tickDt, rounds: per, cats: new Float32Array(NC), threads: new Map(), mem: m.memory };
   const s = m.self, inc = m.incl, live = !opts.pause;
   // Heat decays with the data's own clock, so a hidden tab or a replay behaves the same.
   if (live && opts.hold) holdTicks++;
@@ -432,6 +436,7 @@ function onMessage(m) {
     const nd = nodes.get(id); if (!nd) continue;
     nd.self[cat] += c / per; active.add(nd);
   }
+  if (live) locateThreads(s);
   history.push(h);
   while (history.length && clock - history[0].t > 60) history.shift();
   const cl = m.compiles || [];
@@ -467,6 +472,31 @@ function onMessage(m) {
     const k = tid + ":" + ids.join(",");
     let st = stacks.get(k); if (!st) stacks.set(k, st = { ids, cat, tid, heat: 0 });
     st.heat += c / per;
+  }
+}
+
+// A thread is marked on the method it spent the most time in over the last
+// fraction of a second. It moves only when another is clearly ahead, so that
+// it doesn't flicker between methods that take turns.
+function locateThreads(s) {
+  const decay = Math.exp(-Math.LN2 * tickDt / 0.2);
+  for (const t of threads.values()) for (const [n, v] of t.heat) { if (v < 0.05) t.heat.delete(n); else t.heat.set(n, v * decay); }
+  for (let i = 0; i < s.length; i += 4) {
+    const n = nodes.get(s[i]), tid = s[i + 1]; if (!n || !hello || roleRank(tid) === 3) continue;
+    let t = threads.get(tid); if (!t) threads.set(tid, t = { tid, heat: new Map(), at: null });
+    t.heat.set(n, (t.heat.get(n) || 0) + s[i + 3]); t.last = clock;
+    if (n === t.at) t.cat = s[i + 2];
+    n.lastCat = s[i + 2];
+  }
+  for (const [tid, t] of threads) {
+    if (clock - t.last > THREADLIFE) { threads.delete(tid); continue; }
+    // Work spread over many methods can leave a short wait as the largest single entry,
+    // so a thread only counts as waiting when it waits more than it works.
+    let work = 0; for (const [n, v] of t.heat) work += n.lastCat === WAIT ? -v : v;
+    const fits = (n) => n && n.placed && (n.lastCat === WAIT) === (work < 0);
+    let best = t.at, most = fits(t.at) ? 1.5 * (t.heat.get(t.at) || 0) : 0;
+    for (const [n, v] of t.heat) if (v > most && fits(n)) { best = n; most = v; }
+    if (best !== t.at) { t.at = best; t.cat = best.lastCat; }
   }
 }
 
@@ -507,6 +537,10 @@ function frame(now) {
     if (s < 0.002 || !n.placed) continue;
     n.v = intensity(s); hot.push(n);
   }
+  for (const t of threads.values()) if (t.at) {
+    const k = t.x === undefined ? 1 : 1 - Math.exp(-dt * 14);
+    t.x = (t.x || 0) + (t.at.cx - (t.x || 0)) * k; t.y = (t.y || 0) + (t.at.cy - (t.y || 0)) * k;
+  }
   hctx.clearRect(0, 0, heatC.width, heatC.height);
   if (is3D) View3D.draw(hot, key, dt); else drawMap(hot, key);
   drawTimeline();
@@ -543,7 +577,31 @@ function drawMap(hot, key) {
       hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
       hctx.strokeRect(x0 + (n.cx + .5) * c - m / 2, y0 + (n.cy + .5) * c - m / 2, m, m);
     }
+    drawThreads((t) => [x0 + (t.x + .5) * c, y0 + (t.y + .5) * c]);
   }
+}
+
+// One marker per thread, in the colour of what it is doing. Threads in the same
+// method sit side by side. `at` gives a thread's place on the screen, or null when out of view.
+const THREADLIFE = 1;
+function drawThreads(at) {
+  if (!opts.threads) return;
+  const d = DPR(), here = new Map();
+  hctx.textAlign = "center"; hctx.textBaseline = "middle"; hctx.font = `bold ${9 * d}px ui-monospace, Menlo, monospace`;
+  for (const t of [...threads.values()].sort((a, b) => roleRank(a.tid) - roleRank(b.tid) || a.tid - b.tid)) {
+    if (!t.at || (threadFilter !== null && t.tid !== threadFilter)) continue;
+    const q = at(t); if (!q) continue;
+    const name = laneName(t.tid), w = hctx.measureText(name).width + 8 * d, h = 13 * d, k = here.get(t.at) || 0;
+    here.set(t.at, k + w + 2 * d);
+    const x = q[0] + k, y = q[1] - 14 * d;
+    hctx.globalAlpha = Math.max(0, 1 - (clock - t.last) / THREADLIFE) * (t.cat === WAIT ? 0.5 : 1);
+    hctx.fillStyle = css(CATS[t.cat].rgb); hctx.strokeStyle = "rgba(5,6,8,0.9)"; hctx.lineWidth = 1.5 * d;
+    hctx.beginPath(); hctx.roundRect(x - w / 2, y - h / 2, w, h, 4 * d);
+    if (!k) { hctx.moveTo(x - 4 * d, y + h / 2); hctx.lineTo(x, q[1] - 1 * d); hctx.lineTo(x + 4 * d, y + h / 2); }
+    hctx.stroke(); hctx.fill();
+    hctx.fillStyle = "#0b0d10"; hctx.fillText(name, x, y + 0.5 * d);
+  }
+  hctx.globalAlpha = 1;
 }
 
 // Calls are drawn when enabled; those of the hovered or pinned method always stand out.
@@ -686,7 +744,8 @@ function drawTimeline() {
   tctx.clearRect(0, 0, W, H);
   if (!history.length || !hello) return;
   const span = 60, now = clock, left = 38 * d, x = (t) => W - (now - t) / span * (W - left);
-  const topH = Math.round(H * 0.5), laneY = topH + 6 * d;
+  const heapH = history.some(h => h.mem) ? 40 * d : 0;
+  const topH = Math.round((H - heapH) * 0.5), laneY = topH + heapH + 6 * d;
   let ymax = 1;
   for (const h of history) { let t = 0; for (let c = 0; c < NC; c++) t += h.cats[c]; ymax = Math.max(ymax, t / h.rounds); }
   ymax = Math.ceil(ymax);
@@ -714,6 +773,7 @@ function drawTimeline() {
   tctx.fillText(`thread time by category, up to ${ymax} threads (grey: waiting; white line: compile time reported)`, 4 * d, 2 * d);
   tctx.textAlign = "right"; tctx.fillText("now", W - 4 * d, 2 * d);
   tctx.textAlign = "center"; tctx.fillText("−30 s", left + (W - left) / 2, 2 * d); tctx.textAlign = "left";
+  if (heapH) drawHeap(x, topH + 4 * d, heapH - 4 * d, W, left);
   // GC threads share one lane.
   const laneOf = (t) => roleRank(t) === 3 ? "gc" : t;
   const tids = new Set(); for (const h of history) for (const t of h.threads.keys()) tids.add(laneOf(t));
@@ -742,7 +802,38 @@ function drawTimeline() {
   tlC.laneGeom = { laneY, lh };
 }
 
+// Live heap over time, with a green mark for each tick that collected garbage: taller for
+// more time spent, and white for a full collection.
+function drawHeap(x, y, h, W, left) {
+  const d = DPR(), seen = history.filter(e => e.mem), base = y + h, room = h - 13 * d;
+  const max = Math.max(...seen.map(e => e.mem[0]), 1);
+  const line = new Path2D(), area = new Path2D();
+  seen.forEach((e, i) => line[i ? "lineTo" : "moveTo"](x(e.t), base - Math.max(0, e.mem[0]) / max * room));
+  area.addPath(line); area.lineTo(x(seen[seen.length - 1].t), base); area.lineTo(x(seen[0].t), base);
+  tctx.fillStyle = "rgba(110,150,190,0.35)"; tctx.fill(area);
+  for (const e of seen) if (e.mem[2]) {
+    const v = 0.5 * Math.min(1, 0.2 + Math.log1p(e.mem[4]) / Math.log1p(200));
+    tctx.fillStyle = e.mem[3] ? "#fff" : css(CATS[GC].rgb, 0.8); tctx.fillRect(x(e.t) - d / 2, base - v * room, d, v * room);
+  }
+  tctx.strokeStyle = "rgb(150,190,230)"; tctx.lineWidth = d; tctx.stroke(line);
+  tctx.fillStyle = "#7d8590"; tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`; tctx.textAlign = "left";
+  tctx.fillText(`heap ${bytes(seen[seen.length - 1].mem[0])}, up to ${bytes(max)} (green: collections, white: full ones)`, 4 * d, y);
+}
+
 // ---- side panel
+function bytes(b) {
+  const i = Math.min(4, Math.max(0, Math.floor(Math.log2(Math.max(b, 1)) / 10))), v = b / 1024 ** i;
+  return `${v.toFixed(i && v < 10 ? 1 : 0)} ${["B", "KiB", "MiB", "GiB", "TiB"][i]}`;
+}
+function drawMemory() {
+  let dt = 0, alloc = 0, n = 0, full = 0, ms = 0, last = null;
+  for (let i = history.length - 1; i >= 0 && clock - history[i].t < 1; i--) {
+    const m = history[i].mem; if (!m) continue;
+    last = last || m; dt += history[i].dt; alloc += m[1]; n += m[2]; full += m[3]; ms += m[4];
+  }
+  $("mem").innerHTML = !last ? "" : `heap ${bytes(last[0])}, process ${bytes(last[5])}<br>allocating ${bytes(alloc / dt)}/s<br>` +
+    (n ? `${n} collection${n > 1 ? "s" : ""}${full ? ` (${full} full)` : ""}, paused ${(ms / dt / 10).toFixed(1)}%` : "no collections");
+}
 function recentCats(secs) {
   const acc = new Float32Array(NC); let dt = 0, rounds = 0;
   const main = hello && hello.main;
@@ -854,6 +945,8 @@ function drawSide(hot) {
     ? `main thread busy ${(100 * (tot - acc[WAIT]) / per).toFixed(0)}% of the time`
     : `${((tot - acc[WAIT]) / per).toFixed(2)} threads busy on average`}</div>`;
   for (const el of document.querySelectorAll("#cats .cat")) el.onclick = () => { catOn[+el.dataset.c] = !catOn[+el.dataset.c]; };
+
+  drawMemory();
 
   const key = opts.mode;
   hot.sort((a, b) => heatOf(b, key) - heatOf(a, key));

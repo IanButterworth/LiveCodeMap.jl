@@ -52,7 +52,15 @@ while it runs. Julia 1.12 or later.
   calling stack. Hovering a compiled method shows its triggers the same way.
 - **Timeline.** A minute of thread time by category, with the reported compile
   time as a white line, and one lane per thread. Click a lane to show only
-  that thread.
+  that thread. In between is the live heap, with a green mark for each tick that
+  collected garbage, taller for longer, and white for a full collection.
+- **Memory.** Under the categories: the live heap, the process's memory, how fast
+  code is allocating, and the share of the last second spent paused for
+  collections. The counts cover the whole process, and the agent itself
+  allocates about 0.2 MiB/s.
+- **Threads.** A tag marks the method each thread has spent the most time in over
+  the last fraction of a second, in the colour of what it is doing. GC threads
+  have none.
 
 The left column shows what is running and the right one what is compiling.
 Either folds to a strip: click its empty space, and click the strip to open
