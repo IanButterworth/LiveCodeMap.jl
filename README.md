@@ -6,7 +6,7 @@ what Julia is doing: running code, type inference, LLVM, garbage collection,
 package loading, or parsing and lowering. Methods ring as they are compiled,
 with their inference and LLVM time.
 
-![LiveCodeMap running examples/demo.jl: heat moves from sorting to strings, dicts, a burst of compilation and then BLAS](docs/demo.gif)
+![LiveCodeMap running examples/demo.jl: heat moves from sorting to strings and dicts, then in 3D through a burst of compilation, BLAS and parsing](docs/demo.gif)
 
 *[`examples/demo.jl`](examples/demo.jl) on Julia 1.13.5. The same recording
 at full resolution: [docs/demo.mp4](docs/demo.mp4).*
@@ -31,8 +31,8 @@ while it runs. Julia 1.12 or later.
 |:-:|:-:|
 | ![Overview during a burst of compilation](docs/overview.png) | ![A compile trigger hovered](docs/triggers.png) |
 | While `crunch` is compiled for new argument types: rings mark compiled methods, and the right column lists them with their inference and LLVM time. | Hovering a compile trigger draws lines from the calling code to everything it caused to be compiled. |
-| ![Zoomed in on sort.jl, with a tooltip](docs/zoom.png) | |
-| Zoomed in on `sort.jl` while sorting. Faint lines mark file boundaries; the tooltip shows the method's share of a thread. | |
+| ![Zoomed in on sort.jl, with a method selected](docs/zoom.png) | ![The 3D view during a burst of compilation](docs/3d.png) |
+| Zoomed in on `sort.jl` while sorting. Faint lines mark file boundaries; the card shows the selected method's share of a thread, its callers and where its time goes. | The [3D view](#the-3d-view) during the same kind of compilation: busy methods stand up as towers. |
 
 
 - **The map.** Each cell is a method, grouped by package, and native code (the
