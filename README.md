@@ -1,7 +1,7 @@
 # LiveCodeMap.jl
 
-A live map of the code loaded in a Julia session. Every method has a fixed
-place on the map, grouped by module, and lights up while it runs, coloured by
+A live map of the code running in a Julia session. Every method has a place
+on the map, grouped by package, and lights up while it runs, coloured by
 what Julia is doing: running code, type inference, LLVM, garbage collection,
 package loading, or parsing and lowering. Methods ring as they are compiled,
 with their inference and LLVM time.
@@ -35,13 +35,26 @@ while it runs. Julia 1.12 or later.
 | Zoomed in on `sort.jl` while sorting. Faint lines mark file boundaries; the tooltip shows the method's share of a thread. | |
 
 
-- **The map.** Each module gets runs of a space-filling curve in load order,
-  with room to grow, so methods keep their place as code loads and you learn
-  where things live. Native code (the runtime, LLVM, BLAS, system libraries)
-  is grouped by library. Brightness is the share of one thread's time spent in
-  the method over the last half-life (the "linger" slider); lines are calls.
-- **Doing now.** Time by category for the main thread, or all threads.
-- **Hottest stack.** The most common whole stack recently, as sampled.
+- **The map.** Each cell is a method, grouped by package, and native code (the
+  runtime, LLVM, BLAS, system libraries) by library. It starts with only the code
+  that has run or been compiled, so that code gets all the space; packages move as
+  they outgrow their room. "All loaded code" shows every method instead, and there
+  each keeps its place as more loads, so you learn where things live. Brightness
+  is the share of one thread's time spent in the method, on a log scale (see the
+  key), over a half-life set by "smoothing" in the "show" menu. The same menu turns
+  the calls, names, rings, thread tags and glow on and off.
+- **In a sentence.** The top of the left column says how busy the main thread is,
+  or all threads, and with what. Click a category to hide it everywhere.
+- **Time by package.** Time in Base, Core and native code counts for the package
+  that called it. Compiling, collecting garbage and loading are listed separately.
+- **Your code.** Time credited to the nearest method on the stack that isn't part
+  of Julia, so a slow `sort` shows up as the function that called it. Switch to all
+  methods to see where the time is spent instead.
+- **Call tree.** Who called whom, with the share of time in each call and all below
+  it. Calls that only pass through are folded into "⋯"; hover to see them. A
+  recursive method is shown once, at its innermost call.
+- **A method's details.** Click a method on the map or in a list for its time, its
+  callers and where its time goes.
 - **Compiled.** Methods compiled in the last 10 seconds, by inference and LLVM
   time, with how many specializations. LLVM time is reported for code that got
   its own native code; inlined code has inference time only.
@@ -51,12 +64,12 @@ while it runs. Julia 1.12 or later.
   from the caller to what it caused to be compiled; the tooltip has the
   calling stack. Hovering a compiled method shows its triggers the same way.
 - **Timeline.** A minute of thread time by category, with the reported compile
-  time as a white line, and one lane per thread. Click a lane to show only
+  time as a white line, and one lane per thread. It starts with the last 10 seconds
+  and zooms out as it fills. Click a lane to show only
   that thread. In between is the live heap, with a green mark for each tick that
   collected garbage, taller for longer, and white for a full collection.
-- **Memory.** Under the categories: the live heap, the process's memory, how fast
-  code is allocating, and the share of the last second spent paused for
-  collections. The counts cover the whole process, and the agent itself
+- **Memory.** Under the categories: the live heap, the process's memory and
+  collections per second. Hover for the time spent paused. The counts cover the whole process, and the agent itself
   allocates about 0.2 MiB/s.
 - **Threads.** A tag marks the method each thread has spent the most time in over
   the last fraction of a second, in the colour of what it is doing. GC threads
@@ -71,7 +84,7 @@ Hold stops the fading and averages since you pressed it; pause freezes the map.
 ## The 3D view
 
 Switch to it with the 3D button, or open `http://127.0.0.1:7879/#3d`. The map
-becomes the ground, with every method in the same place, and methods rise into
+becomes the ground and methods rise into
 towers while they run: height and brightness are the share of a thread's time,
 on a log scale. Calls arc overhead with pulses running from caller to callee,
 and a method sends up a ring and a beam when it is compiled.
@@ -80,7 +93,7 @@ and a method sends up a ring and a beam when it is compiled.
 - W, A, S, D or the arrow keys fly, Q and E turn, R and F move away and closer.
 - Double-click a method to go to it, or empty space to see the whole map again.
   Clicking a method in the side lists also takes you there.
-- Follow keeps the camera on the hottest method, or on the pinned one.
+- Follow keeps the camera on the hottest method, or on the selected one.
 - Full screen hides everything but the map. It works for the flat map too.
 
 It needs a browser with WebGL 2.
@@ -109,6 +122,8 @@ sorting, strings, dictionaries, compiling, linear algebra and parsing.
   sampled address to a method: native code by the dynamic linker's symbol
   table, JIT code by the JIT's own table, and only system and package image
   code by debug info.
+- Each sample's call path is numbered in a tree that is sent once, so a tick only
+  carries the numbers and their counts. The tree starts again at 100,000 paths.
 - Compile events come from the list of newly inferred code that the runtime
   keeps for precompilation. The agent swaps in a fresh list each tick and reads
   the inference and LLVM times recorded on each `CodeInstance`.

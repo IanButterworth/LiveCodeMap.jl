@@ -5,13 +5,14 @@
 <title>LiveCodeMap</title>
 <style>
   /* Registered so the columns can slide open and shut. */
-  @property --left { syntax: "<length>"; inherits: true; initial-value: 270px; }
+  @property --left { syntax: "<length>"; inherits: true; initial-value: 310px; }
   @property --right { syntax: "<length>"; inherits: true; initial-value: 270px; }
-  :root { color-scheme: dark; --left: 270px; --right: 270px; --tl: 172px;
+  :root { color-scheme: dark; --left: 310px; --right: 270px; --tl: 150px;
     transition: --left .28s ease, --right .28s ease; }
   html, body { margin: 0; height: 100%; background: #0b0d10; color: #c9d1d9;
     font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
-  #wrap { position: absolute; top: 0; left: var(--left); right: var(--right); bottom: var(--tl); cursor: crosshair; }
+  #stage { position: absolute; top: 0; left: var(--left); right: var(--right); bottom: var(--tl); display: flex; flex-direction: column; }
+  #wrap { position: relative; flex: 1; min-height: 0; cursor: crosshair; overflow: hidden; }
   #tlwrap { position: absolute; left: var(--left); right: var(--right); bottom: 0; height: var(--tl);
     border-top: 1px solid #222831; background: #0d1014; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -25,6 +26,7 @@
   .side.closed { padding: 8px 0; cursor: pointer; }
   /* Fixed width, so the text is clipped rather than re-wrapped while a column slides. */
   .side > :not(.fold) { transition: opacity .15s; width: 246px; flex-shrink: 0; }
+  #side > :not(.fold) { width: 286px; }
   .side > .sec { flex-shrink: 1; }
   .side.closed > :not(.fold) { opacity: 0; visibility: hidden; pointer-events: none; }
   .fold { position: absolute; top: 6px; right: 3px; z-index: 2; background: none; border: 0; color: #7d8590;
@@ -36,26 +38,32 @@
   /* The lists share the panel's height: each shrinks with its length and fades where it is cut off. */
   .sec { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 2.6em; }
   .sec > h2 { flex: none; }
-  .list { min-height: 0; overflow: hidden; }
-  /* The stack keeps its innermost frames, at the bottom, when cut off. */
-  #stack { display: flex; flex-direction: column; justify-content: flex-end; }
-  #stack > * { flex: none; }
-  /* When space runs short, the long methods list gives way first and the compile lists last. */
-  .sec.s-stack { flex-shrink: 2; } .sec.s-hot { flex-shrink: 5; } .sec.comp { flex-shrink: 1; }
+  .list { min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+  /* When space runs short, the long lists give way first and the compile lists last. */
+  .sec.s-pkgs { flex-shrink: 0; } .sec.s-tree { flex-shrink: 3; } .sec.s-hot { flex-shrink: 4; } .sec.comp { flex-shrink: 1; }
   .sec.s-trig { flex-shrink: 1; }
-  #stack.clipped { mask-image: linear-gradient(to top, #000 75%, transparent); -webkit-mask-image: linear-gradient(to top, #000 75%, transparent); }
   .sec h2 { display: flex; justify-content: space-between; gap: 6px; white-space: nowrap; }
   .sec h2 .r { text-transform: none; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
-  .list.clipped:not(#stack) { mask-image: linear-gradient(to bottom, #000 75%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent); }
-  #cats { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
+  .list.clipped { mask-image: linear-gradient(to bottom, #000 75%, transparent); -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent); }
+  #mem { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #cats { display: grid; grid-template-columns: 1fr 1fr 1.2fr; column-gap: 2px; }
   #cats .cat { position: relative; overflow: hidden; white-space: nowrap; }
   #cats .cat .bar { position: absolute; inset: auto auto 0 0; height: 2px; }
-  #toolbar { position: absolute; left: 8px; top: 6px; display: flex; flex-wrap: wrap; max-width: calc(100% - 30px); gap: 6px; align-items: center; z-index: 4;
-    background: #0f1216e6; border: 1px solid #222831; border-radius: 6px; padding: 3px 6px; }
+  #toolbar { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; z-index: 6; flex: none;
+    background: #0f1216; border-bottom: 1px solid #222831; padding: 4px 8px; }
   #toolbar .seg { margin: 0; }
-  #toolbar .seg button { flex: none; padding: 2px 7px; }
+  #toolbar .seg button, #toolbar summary { flex: none; padding: 2px 7px; }
   #toolbar label { margin: 0; white-space: nowrap; color: #7d8590; }
-  #toolbar input[type=range] { width: 80px; }
+  #toolbar .seg > span { color: #7d8590; align-self: center; }
+  #toolbar input[type=range] { width: 100px; vertical-align: middle; }
+  .pop { position: relative; }
+  .pop summary { list-style: none; cursor: pointer; background: #161b22; border: 1px solid #30363d; border-radius: 4px; }
+  .pop summary::-webkit-details-marker { display: none; }
+  .pop[open] summary { border-color: #1f6feb; color: #e6edf3; }
+  .pop > div { position: absolute; top: calc(100% + 5px); left: 0; background: #161b22; border: 1px solid #30363d; border-radius: 6px;
+    padding: 8px 10px; white-space: nowrap; box-shadow: 0 6px 24px #000a; }
+  .pop > div label { display: block; margin: 3px 0 !important; color: #c9d1d9 !important; cursor: pointer; }
+  #help { white-space: normal; width: 330px; color: #c9d1d9; } #help p { margin: 0 0 6px; } #help b { color: #e6edf3; }
   h1 { font-size: 13px; margin: 0 0 4px; color: #e6edf3; }
   h1 a { color: inherit; text-decoration: none; } h1 a:hover { text-decoration: underline; }
   h2 { font-size: 11px; margin: 9px 0 3px; color: #7d8590; font-weight: normal; text-transform: uppercase; letter-spacing: .06em; }
@@ -72,76 +80,97 @@
   .cat.off { opacity: .35; }
   .cat .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
   .cat .pct { margin-left: auto; color: #e6edf3; }
-  .hot, .stk { position: relative; padding: 1px 4px; margin: 1px 0; white-space: nowrap; overflow: hidden;
+  #sum { margin: 4px 0 2px; color: #e6edf3; line-height: 1.45; } #sum b { color: #fff; }
+  .hot { position: relative; padding: 1px 4px; margin: 1px 0; white-space: nowrap; overflow: hidden;
     text-overflow: ellipsis; cursor: pointer; border-radius: 3px; }
-  .hot:hover, .stk:hover { background: #ffffff10; }
+  .hot.pinned { outline: 1px solid #ffffff66; outline-offset: -1px; }
+  .hot:hover { background: #ffffff10; }
   .hot .bar { position: absolute; inset: 0 auto 0 0; z-index: 0; opacity: .22; }
-  .hot span, .stk span { position: relative; z-index: 1; }
+  .hot span { position: relative; z-index: 1; }
+  .hot .p { display: inline-block; min-width: 4.2em; text-align: right; margin-right: 6px; color: #e6edf3; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; }
-  .stk { padding-left: calc(4px + var(--d) * 6px); }
   #tip { position: absolute; pointer-events: none; background: #161b22f2; border: 1px solid #30363d;
     border-radius: 4px; padding: 6px 8px; display: none; max-width: 460px; z-index: 5; }
   #tip b { color: #e6edf3; }
-  #scope { color: #58a6ff; text-decoration: none; }
+  .pick { color: #58a6ff; text-decoration: none; cursor: pointer; } .pick:hover { text-decoration: underline; }
   #status.ok { color: #3fb950; } #status.bad { color: #f85149; }
   #gl, #follow { display: none; }
   .three #gl, .three #follow { display: block; } .three #base { display: none; }
-  #wrap:fullscreen { background: #0b0d10; }
-  #help { position: absolute; left: 8px; bottom: 6px; color: #7d8590; pointer-events: none; font-size: 11px;
-    text-shadow: 0 0 4px #000; right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #filter { position: absolute; right: 8px; top: 6px; background: #1f6feb; color: #fff; padding: 2px 8px;
-    border-radius: 10px; display: none; cursor: pointer; }
+  #stage:fullscreen { background: #0b0d10; }
+  #filter { background: #1f6feb; color: #fff; padding: 2px 8px; border-radius: 10px; display: none; cursor: pointer; white-space: nowrap; }
+  /* What brightness means. The ticks sit where the page's own scale puts them. */
+  #key { position: absolute; right: 10px; bottom: 8px; width: 250px; font-size: 10px; color: #9aa4af; pointer-events: none;
+    background: #0b0d10cc; border-radius: 4px; padding: 4px 8px 3px; }
+  #key .ramp { height: 7px; border-radius: 2px; margin: 3px 0 1px; }
+  #key .ticks { position: relative; height: 12px; } #key .ticks span { position: absolute; transform: translateX(-50%); }
+  #card { position: absolute; right: 10px; top: 10px; width: 310px; max-height: calc(100% - 70px); overflow: auto; box-sizing: border-box;
+    background: #11151af2; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; display: none; z-index: 4; cursor: auto; }
+  #card h3 { margin: 0 18px 0 0; font-size: 13px; color: #fff; overflow-wrap: anywhere; }
+  #card .x { position: absolute; right: 8px; top: 6px; cursor: pointer; color: #7d8590; } #card .x:hover { color: #fff; }
+  #card .loc { user-select: all; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-<div id="wrap">
+<div id="stage">
   <div id="toolbar">
     <div class="seg" id="dim">
       <button data-v="2d" class="on" title="flat map">2D</button>
       <button data-v="3d" title="fly over the map, where methods rise as they run">3D</button>
     </div>
-    <label title="how long heat lingers (half-life)">linger <input id="hl" type="range" min="0.05" max="3" step="0.05" value="0.5"> <span id="hlv"></span></label>
-    <div class="seg" id="mode">
-      <button data-v="self" class="on" title="time spent in the method itself">self</button>
-      <button data-v="incl" title="time in the method and everything it calls">inclusive</button>
+    <div class="seg" id="which"><span>map of</span>
+      <button data-v="ran" class="on" title="only code that has run or been compiled, so it gets the whole map; it grows as more code runs">code that ran</button>
+      <button data-v="all" title="every method loaded, each in a fixed place">all loaded code</button>
     </div>
-    <div class="seg" id="opts">
-      <button data-v="edges" class="on" title="draw calls between methods">calls</button>
-      <button data-v="trail" class="on" title="brighten methods that have run">ever run</button>
-      <button data-v="comp" class="on" title="ring each method as it is compiled">compiles</button>
-      <button data-v="threads" class="on" title="mark the method each thread is in">threads</button>
-      <button data-v="hold" title="stop fading: show the average since you pressed it">hold</button>
-      <button data-v="pause" title="freeze the map; the timeline keeps going">pause</button>
+    <div class="seg" id="mode"><span>heat</span>
+      <button data-v="self" class="on" title="time spent in the method itself">in method</button>
+      <button data-v="incl" title="time in the method and everything it calls">with callees</button>
+    </div>
+    <details class="pop"><summary title="what is drawn on the map">show ▾</summary><div id="opts">
+      <label><input type="checkbox" data-v="edges" checked> calls between methods</label>
+      <label><input type="checkbox" data-v="names" checked> names of the hottest methods</label>
+      <label><input type="checkbox" data-v="threads" checked> where each thread is</label>
+      <label><input type="checkbox" data-v="comp" checked> a ring on each method as it is compiled</label>
+      <label title="the soft light around what is hot"><input type="checkbox" data-v="glow" checked> glow (bloom)</label>
+      <label title="how long heat takes to fade by half">smoothing <input id="hl" type="range" min="0.05" max="3" step="0.05" value="0.5"> <span id="hlv"></span></label>
+    </div></details>
+    <div class="seg" id="time">
+      <button data-v="hold" title="stop fading: average everything since you pressed it">hold</button>
+      <button data-v="pause" title="freeze the map and the lists; the timeline keeps going (space)">pause</button>
     </div>
     <div class="seg">
-      <button id="follow" title="let the camera follow the hottest method, or the pinned one">follow</button>
+      <button id="follow" title="let the camera follow the hottest method, or the selected one">follow</button>
       <button id="full" title="fill the screen with the map">full screen</button>
     </div>
+    <details class="pop"><summary title="how to read and move around the map">?</summary><div id="help"></div></details>
+    <div id="filter" title="show all threads again"></div>
   </div>
-  <canvas id="base"></canvas>
-  <canvas id="gl"></canvas>
-  <canvas id="heat"></canvas>
-  <div id="tip"></div>
-  <div id="help"></div>
-  <div id="filter"></div>
+  <div id="wrap">
+    <canvas id="base"></canvas>
+    <canvas id="gl"></canvas>
+    <canvas id="heat"></canvas>
+    <div id="tip"></div>
+    <div id="key"></div>
+    <div id="card"></div>
+  </div>
 </div>
 <div id="tlwrap"><canvas id="tl"></canvas></div>
 <div id="side" class="side">
   <button class="fold" id="lfold" title="hide this column">‹</button>
-  <div class="row" style="padding-right:12px"><h1><a href="https://github.com/IanButterworth/LiveCodeMap.jl" target="_blank" rel="noopener" title="open the repository on GitHub">LiveCodeMap.jl</a></h1><span id="status" class="bad">waiting for data</span></div>
-  <div class="muted" id="stats"></div>
-  <div id="info" class="muted"></div>
-
-  <h2>Last second, <a id="scope" href="#" title="switch between the main thread and all threads">main thread</a></h2>
+  <div class="row" style="padding-right:14px;box-sizing:border-box"><h1 id="stats"><a href="https://github.com/IanButterworth/LiveCodeMap.jl" target="_blank" rel="noopener" title="open the repository on GitHub">LiveCodeMap.jl</a></h1><span id="status" class="bad">waiting for data</span></div>
+  <div id="sum"></div>
   <div id="cats"></div>
   <div id="mem" class="muted"></div>
 
-  <div class="sec s-stack"><h2><span>Hottest stack</span><span id="stackpct" class="r"></span></h2>
-  <div id="stack" class="list muted">nothing running</div></div>
+  <div class="sec s-pkgs"><h2 title="Time in Base and the runtime counts for the package that called them. Compiling and collecting garbage are listed on their own.">
+    <span>Time by package, <a id="scope" class="pick" title="switch between the main thread and all threads">main thread</a></span></h2>
+  <div id="pkgs" class="list"></div></div>
 
-  <div class="sec s-hot"><h2>Hottest methods</h2>
+  <div class="sec s-hot"><h2><span id="hotname"></span><a id="hotpick" class="pick r"></a></h2>
   <div id="hot" class="list"></div></div>
 
+  <div class="sec s-tree"><h2 title="Who called whom, with the share of time spent in each call and everything below it. ⋯ stands for calls that only pass through.">
+    <span>Call tree</span></h2>
+  <div id="tree" class="list"></div></div>
 </div>
 <div id="rside" class="side">
   <button class="fold" id="rfold" title="hide this column">›</button>
@@ -184,7 +213,7 @@ let hello = null;
 let edgeHeat = new Map();        // "a,b" -> heat
 let active = new Set();          // nodes with heat
 let nSeen = 0, needBase = true, pinned = null, hover = null;
-let opts = { mode: "self", edges: true, trail: true, comp: true, threads: true, pause: false, hold: false };
+let opts = { mode: "self", map: "ran", edges: true, names: true, glow: true, comp: true, threads: true, pause: false, hold: false };
 // Compile events: per tick, [node, specializations, inference ms, LLVM ms], kept for the side panel and timeline.
 let compHist = [];               // {t, list}
 let rings = new Map();           // node -> {t, inf, cg}: methods to ring on the map
@@ -194,8 +223,12 @@ let trigHist = [];               // {t, list: [[trigger, entrances, specializati
 let focusTrigger = null;
 const COMPWIN = 10, RINGLIFE = 2;
 let catOn = CATS.map((c, i) => i !== WAIT);
-let scope = "main";             // "Doing now": main thread or all threads
-let stacks = new Map();          // stack key -> {ids, cat, heat}, real stacks from the agent
+let scope = "main";             // the lists cover the main thread or all threads
+// Call paths: number -> the caller's path and the method, as sent by the agent.
+let pathCaller = [0], pathNode = [0], pathTree = 0;
+let leaves = new Map();          // path, thread and category -> {path: nodes, outermost first; tid, cat, h: heat}
+let leafWeight = 0;              // what `h` would be for a path that a thread never left
+let hotList = "own";             // the list of methods: "own" credits time to package code, "all" lists every method
 let threadFilter = null;
 let threads = new Map();         // tid -> {heat: node -> recent samples, at: node, cat, x, y, last}
 let halflife = 0.5, tickDt = 0.05, sampleRate = 0;
@@ -238,10 +271,9 @@ function gilbert(width, height) {
   return out;
 }
 
-function setupGrid(n) {
-  if (!aspect) { const r = $("wrap").getBoundingClientRect(); aspect = Math.max(0.5, r.width / Math.max(r.height, 1)); }
-  const want = Math.max(4096, Math.ceil(n * 2.2));
-  gridH = Math.ceil(Math.sqrt(want / aspect)); gridW = Math.ceil(gridH * aspect);
+function setupGrid(want) {
+  if (!aspect || opts.map === "ran") { const r = $("wrap").getBoundingClientRect(); aspect = Math.max(0.5, r.width / Math.max(r.height, 1)); }
+  gridH = Math.ceil(Math.sqrt(want / aspect)); gridW = Math.ceil(want / gridH);
   cap = gridW * gridH;
   curve = gilbert(gridW, gridH);
   cellNode = new Int32Array(cap);
@@ -250,7 +282,7 @@ function setupGrid(n) {
 
 function allocate(top, count) {
   let r = regions.get(top);
-  if (!r) { r = { name: top, hue: hue(top), chunks: [], count: 0 }; regions.set(top, r); }
+  if (!r) { r = { name: top, hue: hue(top), own: OWNTOP(top), chunks: [], count: 0 }; regions.set(top, r); }
   // Leave room for the module to grow: new methods, or native functions as they are first sampled.
   const need = Math.max(64, Math.ceil(count * 1.2), Math.ceil(r.count * 0.5));
   if (nextSlot + need > cap) return null;
@@ -277,18 +309,52 @@ function place(batch) {
   return true;
 }
 
+// LLVM and the runtime have thousands of functions, so theirs count once they take a noticeable share of time.
+const wanted = (n) => opts.map === "all" || (n.kind === 1 ? n.noticed : n.seen || n.compiled);
+// The map of code that ran is laid out again when a module outgrows its room, at
+// most once a second. Each module is in one piece, with your packages first.
+let stale = false, lastLayout = 0;
+const RANK = (top) => OWNTOP(top) ? 0 : top.startsWith("native: ") ? 3 : ["Base", "Core", "Compiler", "JuliaSyntax", "JuliaLowering"].includes(top) ? 2 : 1;
+function layoutRan() {
+  const byTop = new Map();
+  for (const b of batches) for (const n of b) if (wanted(n)) { let a = byTop.get(n.top); if (!a) byTop.set(n.top, a = []); a.push(n); }
+  stale = false; lastLayout = performance.now();
+  if (!byTop.size) { curve = null; regions = new Map(); needBase = true; return; }
+  const room = (k) => Math.ceil(k * 1.4) + 10;
+  let total = 0; for (const ns of byTop.values()) total += room(ns.length);
+  setupGrid(Math.max(400, total * 1.06));
+  for (const [top, ns] of [...byTop].sort((a, b) => RANK(a[0]) - RANK(b[0]))) {
+    const r = { name: top, hue: hue(top), own: OWNTOP(top), chunks: [{ start: nextSlot, len: room(ns.length), used: 0 }], count: 0 };
+    nextSlot += room(ns.length); regions.set(top, r);
+    place(ns);
+  }
+  finishLayout();
+}
 function relayout() {
+  for (const n of nodes.values()) n.placed = false;
+  if (opts.map === "ran") { layoutRan(); return; }
   for (let size = nodes.size; ; size *= 2) {
-    setupGrid(size);
+    setupGrid(Math.max(4096, Math.ceil(size * 2.2)));
     for (const n of nodes.values()) n.placed = false;
     if (batches.every(place)) break;
   }
   finishLayout();
 }
+// Give methods that just ran for the first time a place, in the room their module has left.
+function placeFresh(fresh) {
+  if (!curve) { layoutRan(); return; }
+  for (const n of fresh) {
+    const r = regions.get(n.top);
+    if (!r || r.chunks[0].used >= r.chunks[0].len) { stale = true; continue; }
+    place([n]); paintCell(n);
+  }
+  fileDirty = true; placeLabels(); needBase = true;
+}
 
 let grew = false, fileDirty = false;
 function addBatch(batch) {
   batches.push(batch);
+  if (opts.map === "ran") return;      // placed once they run
   grew = false;
   if (!curve || !place(batch)) { relayout(); return; }
   if (grew) { finishLayout(); return; }
@@ -329,11 +395,16 @@ function finishLayout() {
     if (y + 1 < gridH && owner[(y + 1) * gridW + x] !== o) { p.moveTo(x, y + 1); p.lineTo(x + 1, y + 1); }
   }
   borders = p; regionOf = owner; fileDirty = true;
+  let x0 = gridW, x1 = 0, y0 = gridH, y1 = 0;
+  for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++) if (owner[y * gridW + x] >= 0) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x + 1); y0 = Math.min(y0, y); y1 = Math.max(y1, y + 1);
+  }
+  bounds = { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
   // The grid image: free room, methods that have not run, methods that have.
   gridC.width = gridW; gridC.height = gridH;
   grctx.fillStyle = "#0b0d10"; grctx.fillRect(0, 0, gridW, gridH);
   list.forEach((r, t) => {
-    grctx.fillStyle = `hsl(${r.hue} 25% 9%)`;
+    grctx.fillStyle = `hsl(${r.hue} 5% 7%)`;
     for (const ch of r.chunks) for (let s = ch.start; s < ch.start + ch.len; s++) grctx.fillRect(curve[2 * s], curve[2 * s + 1], 1, 1);
   });
   for (const n of nodes.values()) if (n.placed) paintCell(n);
@@ -355,17 +426,20 @@ function fileLines(owner) {
   }
   return p;
 }
+// Modules are nearly grey, with your packages a little lighter, so that colour always means activity.
 function paintCell(n) {
-  const h = regions.get(n.top).hue;
-  grctx.fillStyle = n.seen && opts.trail && n.kind !== 1 ? `hsl(${h} 45% 34%)` : `hsl(${h} 28% 17%)`;
+  const r = regions.get(n.top), ran = n.seen && n.kind !== 1;
+  grctx.fillStyle = `hsl(${r.hue} ${ran ? 7 : 5}% ${(ran ? 21 : 12) + (r.own ? 6 : 0)}%)`;
   grctx.fillRect(n.cx, n.cy, 1, 1); cellsDirty = true;
 }
 
 // ---- geometry: screen = origin + cell * cellPx
-function fit() { return Math.min(baseC.width / gridW, baseC.height / gridH); }
+// The part of the grid in use fills the view.
+let bounds = { x: 0, y: 0, w: 1, h: 1 };
+function fit() { return Math.min(baseC.width / bounds.w, baseC.height / bounds.h) * 0.98; }
 function cellPx() { return fit() * view.s; }
-function originX() { return (baseC.width - gridW * fit()) / 2 + view.ox; }
-function originY() { return (baseC.height - gridH * fit()) / 2 + view.oy; }
+function originX() { return (baseC.width - bounds.w * fit()) / 2 - bounds.x * fit() + view.ox; }
+function originY() { return (baseC.height - bounds.h * fit()) / 2 - bounds.y * fit() + view.oy; }
 
 function drawBase() {
   needBase = false;
@@ -393,18 +467,30 @@ function drawBase() {
 }
 
 // ---- data
+// Your code is every method that isn't part of Julia: packages, scripts and the REPL.
+const JULIA = new Set(["Base", "Core", "Compiler", "JuliaSyntax", "JuliaLowering", "Base.JuliaSyntax", "Base.JuliaLowering", "LiveCodeMap"]);
+const stdlibs = new Set();
+const OWNTOP = (top) => !JULIA.has(top) && !stdlibs.has(top) && !top.startsWith("native: ");
 function onMessage(m) {
   if (m.t === "reset") {
     nodes = new Map(); batches = []; regions = new Map(); curve = null; edgeHeat = new Map(); active = new Set();
-    nSeen = 0; pinned = null; history.length = 0; needBase = true; hello = null; aspect = 0; clock = 0; stacks = new Map();
+    nSeen = 0; pinned = null; history.length = 0; needBase = true; hello = null; aspect = 0; clock = 0;
+    pathCaller = [0]; pathNode = [0]; leaves = new Map(); leafWeight = 0; report = null; namedHot = []; stale = false;
     compHist = []; rings = new Map(); trigDefs = new Map(); trigHist = []; focusTrigger = null;
     threads = new Map(); return;
   }
   if (m.t === "hello") { hello = m; return; }
+  if (m.t === "paths") {
+    if (m.base === 1) { pathCaller = [0]; pathNode = [0]; pathTree++; }
+    for (let i = 0, k = m.base; i < m.paths.length; i += 2, k++) { pathCaller[k] = m.paths[i]; pathNode[k] = m.paths[i + 1]; }
+    return;
+  }
   if (m.t === "nodes") {
     const batch = [];
     for (const [id, kind, top, mod, file, line, name] of m.nodes) {
-      const n = { id, kind, top, mod, file, line, name, self: new Float32Array(NC), incl: new Float32Array(NC), seen: false, placed: false };
+      const n = { id, kind, top, mod, file, line, name, self: new Float32Array(NC), incl: new Float32Array(NC), seen: false, placed: false,
+        own: kind === 2 || (kind === 0 && OWNTOP(top) && !file.startsWith("@stdlib")) };
+      if (kind === 0 && file.startsWith("@stdlib")) stdlibs.add(top);
       nodes.set(id, n); batch.push(n);
     }
     addBatch(batch); return;
@@ -416,7 +502,7 @@ function onMessage(m) {
   const per = m.rounds > 0 ? m.rounds : tickDt / ((hello && hello.delay) || 0.001);
   sampleRate = 0.8 * sampleRate + 0.2 * (per / tickDt);
   const h = { t: clock, dt: tickDt, rounds: per, cats: new Float32Array(NC), threads: new Map(), mem: m.memory };
-  const s = m.self, inc = m.incl, live = !opts.pause;
+  const s = m.self, inc = m.incl, live = !opts.pause, fresh = [];   // fresh: methods to find a place for
   // Heat decays with the data's own clock, so a hidden tab or a replay behaves the same.
   if (live && opts.hold) holdTicks++;
   if (live && !opts.hold) {
@@ -427,7 +513,22 @@ function onMessage(m) {
       if (any * (1 - decay) < 1e-4) { active.delete(n); n.self.fill(0); n.incl.fill(0); }
     }
     for (const [k, e] of edgeHeat) { const v = e * decay; if (v * (1 - decay) < 5e-4) edgeHeat.delete(k); else edgeHeat.set(k, v); }
-    for (const [k, st] of stacks) { st.heat *= decay; if (st.heat * (1 - decay) < 1e-5) stacks.delete(k); }
+    const slow = Math.exp(-Math.LN2 * tickDt / Math.max(LISTLIFE, halflife));
+    leafWeight *= slow;
+    for (const [k, l] of leaves) { l.h *= slow; if (l.h < 2e-5 * leafWeight) leaves.delete(k); }
+  }
+  if (live && m.leaves) {
+    leafWeight++;
+    for (let i = 0; i < m.leaves.length; i += 4) {
+      const [id, tid, cat, c] = m.leaves.slice(i, i + 4), k = `${pathTree}:${id}:${tid}:${cat}`;
+      let l = leaves.get(k);
+      if (!l) {
+        const path = []; for (let p = id; p; p = pathCaller[p]) { const n = nodes.get(pathNode[p]); if (n) path.push(n); }
+        if (!path.length) continue;
+        leaves.set(k, l = { path: path.reverse(), tid, cat, h: 0 });
+      }
+      l.h += c / per;
+    }
   }
   for (let i = 0; i < s.length; i += 4) {
     const id = s[i], tid = s[i + 1], cat = s[i + 2], c = s[i + 3];
@@ -436,6 +537,7 @@ function onMessage(m) {
     if (!live || (threadFilter !== null && tid !== threadFilter)) continue;
     const nd = nodes.get(id); if (!nd) continue;
     nd.self[cat] += c / per; active.add(nd);
+    if (nd.kind === 1 && !nd.noticed && share(nd.self[cat]) > 0.005) { nd.noticed = true; if (!nd.placed) fresh.push(nd); }
   }
   if (live) locateThreads(s);
   history.push(h);
@@ -445,6 +547,7 @@ function onMessage(m) {
   for (let i = 0; i < cl.length; i += 4) { h.inf += cl[i + 2]; h.cg += cl[i + 3]; }
   if (live && cl.length) {
     compHist.push({ t: clock, list: cl });
+    for (let i = 0; i < cl.length; i += 4) { const n = nodes.get(cl[i]); if (n && !n.compiled) { n.compiled = true; if (!n.placed) fresh.push(n); } }
     for (let i = 0; i < cl.length; i += 4) {
       const r = rings.get(cl[i]) || { inf: 0, cg: 0 };
       r.t = clock; r.inf += cl[i + 2]; r.cg += cl[i + 3];
@@ -459,20 +562,15 @@ function onMessage(m) {
   for (const [id, r] of rings) if (clock - r.t > RINGLIFE) rings.delete(id);
   for (let i = 0; i < inc.length; i += 4) {
     const nd = nodes.get(inc[i]); if (!nd) continue;
-    if (!nd.seen) { nd.seen = true; nSeen++; if (nd.placed && opts.trail && nd.kind !== 1) { paintCell(nd); needBase = true; } }
+    if (!nd.seen) { nd.seen = true; nSeen++; if (!nd.placed && nd.kind !== 1) fresh.push(nd); else if (nd.kind !== 1) { paintCell(nd); needBase = true; } }
     if (!live || (threadFilter !== null && inc[i + 1] !== threadFilter)) continue;
     nd.incl[inc[i + 2]] += inc[i + 3] / per; active.add(nd);
   }
+  if (fresh.length && opts.map === "ran") placeFresh(fresh);
   if (!live) return;
   for (let i = 0; i < m.edges.length; i += 3) {
     const k = m.edges[i] + "," + m.edges[i + 1];
     edgeHeat.set(k, (edgeHeat.get(k) || 0) + m.edges[i + 2] / per);
-  }
-  for (const [c, cat, tid, ids] of m.stacks || []) {
-    if (threadFilter !== null && tid !== threadFilter) continue;
-    const k = tid + ":" + ids.join(",");
-    let st = stacks.get(k); if (!st) stacks.set(k, st = { ids, cat, tid, heat: 0 });
-    st.heat += c / per;
   }
 }
 
@@ -526,12 +624,13 @@ function heatColor(n, key, v) {
 }
 
 // ---- rendering
-let lastFrame = performance.now(), lastSide = 0, sideHover = false;
+let lastFrame = performance.now(), lastSide = 0, lastLists = 0, sideHover = false, cardHover = false, namedHot = [];
 function frame(now) {
   const dt = Math.min(0.25, (now - lastFrame) / 1000); lastFrame = now;
   // Follow the map's size as columns slide or the window changes.
   { const r = wrap.getBoundingClientRect(), d = DPR();
     if (Math.round(r.width * d) !== heatC.width || Math.round(r.height * d) !== heatC.height) resize(); }
+  if (stale && now - lastLayout > 1000) relayout();
   const key = opts.mode, hot = [];
   for (const n of active) {
     const s = share(heatOf(n, key));
@@ -545,10 +644,24 @@ function frame(now) {
   hctx.clearRect(0, 0, heatC.width, heatC.height);
   if (is3D) View3D.draw(hot, key, dt); else drawMap(hot, key);
   drawTimeline();
-  if (now - lastSide > 250 && !sideHover) { lastSide = now; drawSide(hot); }
+  if (now - lastSide > 250) { lastSide = now; drawStatus(); }
+  // The lists change once a second, so that they can be read.
+  if (now - lastLists > 1000) {
+    lastLists = now;
+    namedHot = hot.filter(n => n.v > 0.3).sort((a, b) => b.v - a.v).slice(0, 8);
+    if (!opts.pause || !report) summarise();
+    if (!sideHover) drawLists();
+    if (!cardHover) drawCard();
+  }
   requestAnimationFrame(frame);
 }
 
+// The outline of the method under the pointer or selected: white with a dark edge, to show on any heat.
+function strokeMark(n) {
+  const d = DPR();
+  hctx.strokeStyle = "#05070a"; hctx.lineWidth = 5 * d; hctx.stroke();
+  hctx.strokeStyle = n === pinned ? "#fff" : "#d5dbe3"; hctx.lineWidth = 2 * d; hctx.stroke();
+}
 function drawMap(hot, key) {
   if (needBase) drawBase();
   const d = DPR();
@@ -560,23 +673,31 @@ function drawMap(hot, key) {
       const px = x0 + n.cx * c, py = y0 + n.cy * c, m = Math.max(c, 3 * d);
       hctx.fillStyle = css(col);
       hctx.fillRect(px + (c - m) / 2, py + (c - m) / 2, m, m);
+      if (!opts.glow) continue;
       const g = (6 + 30 * v) * d + c;
       gctx.globalAlpha = 0.3 + 0.7 * v; gctx.fillStyle = css(col);
       gctx.fillRect(px + c / 2 - g / 2, py + c / 2 - g / 2, g, g);
     }
     gctx.globalAlpha = 1;
-    hctx.save(); hctx.globalCompositeOperation = "lighter"; hctx.filter = `blur(${10 * d}px)`;
-    hctx.drawImage(glow, 0, 0); hctx.drawImage(glow, 0, 0); hctx.restore();
+    if (opts.glow) {
+      hctx.save(); hctx.globalCompositeOperation = "lighter"; hctx.filter = `blur(${10 * d}px)`;
+      // Small cells need the glow to be seen; on large ones it would wash out their colour.
+      hctx.globalAlpha = Math.min(1, Math.max(0.2, 5 * d / c));
+      hctx.drawImage(glow, 0, 0); hctx.drawImage(glow, 0, 0); hctx.restore();
+    }
 
     for (const { na, nb, rgb, a, w } of visibleCalls())
       callLine(x0 + (na.cx + .5) * c, y0 + (na.cy + .5) * c, x0 + (nb.cx + .5) * c, y0 + (nb.cy + .5) * c, w * d, rgb, a);
     if (opts.comp) drawRings(c, x0, y0);
     drawTriggerLinks(c, x0, y0);
-    drawLabels((x, y) => [x0 + (x + .5) * c, y0 + (y + .5) * c, c]);
+    drawLabels((x, y) => [x0 + (x + .5) * c, y0 + (y + .5) * c, c], () => {
+      for (const n of new Set([pinned, ...(opts.names ? namedHot : [])])) if (n && n.placed)
+        nameMethod(n, key, x0 + (n.cx + .5) * c, y0 + (n.cy + .5) * c, Math.max(c / 2, 3 * d) + 9 * d);
+    });
     for (const n of [pinned, hover]) if (n && n.placed) {
       const m = Math.max(c, 6 * d) + 6 * d;
-      hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
-      hctx.strokeRect(x0 + (n.cx + .5) * c - m / 2, y0 + (n.cy + .5) * c - m / 2, m, m);
+      hctx.beginPath(); hctx.rect(x0 + (n.cx + .5) * c - m / 2, y0 + (n.cy + .5) * c - m / 2, m, m);
+      strokeMark(n);
     }
     drawThreads((t) => [x0 + (t.x + .5) * c, y0 + (t.y + .5) * c]);
   }
@@ -617,11 +738,13 @@ function visibleCalls() {
     if (!(opts.edges && s >= 0.01) && !isFocus) continue;
     const na = nodes.get(a), nb = nodes.get(b);
     if (!na || !nb || !na.placed || !nb.placed) continue;
+    // Calls are counted over all threads, so for a single one leave out methods it isn't in.
+    if (threadFilter !== null && !(active.has(na) && active.has(nb) && heatOf(na, "incl") > 0 && heatOf(nb, "incl") > 0)) continue;
     const v = intensity(s), native = nb.kind === 1 && na.kind !== 1;
     drawn.push({ s, na, nb, isFocus, w: isFocus ? 3 + 3 * v : 1.6 + 2.8 * v,
       a: isFocus ? 0.4 + 0.6 * v : (0.1 + 0.55 * v) * (native ? 0.4 : 1),
       // For the focused method: amber for its callers, white-blue for what it calls.
-      rgb: !isFocus ? [140, 200, 255] : a === focus.id ? [200, 235, 255] : [255, 190, 90] });
+      rgb: !isFocus ? [185, 200, 220] : a === focus.id ? [200, 235, 255] : [255, 190, 90] });
   }
   drawn.sort((p, q) => (p.isFocus - q.isFocus) || (p.s - q.s));   // brightest last, on top
   return drawn.slice(Math.max(0, drawn.filter(e => !e.isFocus).length - MAXEDGES));
@@ -707,13 +830,22 @@ let placedLabels = [];
 function label(text, x, y, size, color) {
   hctx.font = `${size}px ui-monospace, Menlo, monospace`;
   const w = hctx.measureText(text).width / 2 + 2, h = size / 2 + 1;
-  for (const b of placedLabels) if (Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h) return;
+  for (const b of placedLabels) if (Math.abs(b.x - x) < b.w + w && Math.abs(b.y - y) < b.h + h) return false;
   placedLabels.push({ x, y, w, h });
   hctx.lineWidth = 3 * DPR(); hctx.strokeStyle = "rgba(5,6,8,0.85)"; hctx.strokeText(text, x, y);
   hctx.fillStyle = color; hctx.fillText(text, x, y);
+  return true;
+}
+// A hot method's name goes above its cell, or below or beside it when that is taken.
+function nameMethod(n, key, x, y, gap) {
+  const d = DPR(), text = n.name.length > 34 ? n.name.slice(0, 33) + "…" : n.name, size = 11 * d;
+  const color = n === pinned || n === hover || !n.v ? "#fff" : css(heatColor(n, key, Math.max(n.v || 0, 0.3)).map(v => v + (255 - v) * 0.45));
+  const side = text.length * size * 0.3 + gap;
+  for (const [dx, dy] of [[0, -gap], [0, gap], [side, 0], [-side, 0]]) if (y + dy > size / 2 && label(text, x + dx, y + dy, size, color)) return;
 }
 // `at` turns a cell into its screen position and the size of a cell there, or null when out of view.
-function drawLabels(at) {
+// Module names go first, then whatever `between` draws, then file names where there is room.
+function drawLabels(at, between) {
   const d = DPR(), W = heatC.width, H = heatC.height;
   hctx.textAlign = "center"; hctx.textBaseline = "middle"; hctx.lineJoin = "round";
   placedLabels = [];
@@ -722,14 +854,16 @@ function drawLabels(at) {
     const [x, y, c] = q;
     const size = Math.max(9, Math.min(14, 0.7 * Math.sqrt(r.n) * c / d)) * d;
     if (size < 10 * d && r.n < 30) continue;
-    label(r.name, x, y, size, `hsl(${r.hue} 55% 78% / 0.9)`);
+    const p = report && report.pkgs.get(r.name), pct = p && p.v >= 0.005 ? ` ${percent(p.v)}` : "";
+    label(r.name + pct, x, y, size, r.own ? "#fff" : pct ? "rgba(205,213,224,0.95)" : "rgba(150,160,174,0.9)");
   }
+  between();
   for (const f of fileLabels) {   // file names once files are big enough to read
     const q = at(f.x, f.y); if (!q) continue;
     const [x, y, c] = q;
     if (c <= 3.5 * d || c * Math.sqrt(f.n) < 45 * d) continue;
     if (x < -100 || y < -20 || x > W + 100 || y > H + 20) continue;
-    label(f.name, x, y, 9 * d, `hsl(${regions.get(f.top).hue} 25% 72% / 0.85)`);
+    label(f.name, x, y, 9 * d, "rgba(140,150,164,0.8)");
   }
 }
 
@@ -740,21 +874,25 @@ function roleRank(t) {
   return t === hello.main ? 0 : hello.interactive.includes(t) ? 1 : hello.default.includes(t) ? 2 : 3;
 }
 function laneName(t) { if (t === "gc") return "gc"; return ["main", `i${t}`, `t${t}`, `gc${t}`, `t${t}`][roleRank(t)] || `t${t}`; }
+const laneTitle = (t) => t === "gc" ? "GC threads" : ["main thread", `interactive ${t}`, `thread ${t}`][roleRank(t)] || laneName(t);
 function drawTimeline() {
   const W = tlC.width, H = tlC.height, d = DPR();
   tctx.clearRect(0, 0, W, H);
   if (!history.length || !hello) return;
-  const span = 60, now = clock, left = 38 * d, x = (t) => W - (now - t) / span * (W - left);
+  // Start with a short stretch of time and zoom out as it fills.
+  const age = clock - history[0].t, span = [10, 20, 30].find(k => age <= k) || 60;
+  const now = clock, left = 112 * d, x = (t) => W - (now - t) / span * (W - left);
   const heapH = history.some(h => h.mem) ? 40 * d : 0;
-  const topH = Math.round((H - heapH) * 0.5), laneY = topH + heapH + 6 * d;
+  const topH = 60 * d, laneY = topH + heapH + 6 * d;
   let ymax = 1;
   for (const h of history) { let t = 0; for (let c = 0; c < NC; c++) t += h.cats[c]; ymax = Math.max(ymax, t / h.rounds); }
-  ymax = Math.ceil(ymax);
+  ymax = Math.max(1, Math.ceil(ymax - 0.15));   // a tick can hold a little more than its share
   for (const h of history) {
     const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.rounds;
-    let y = topH;
+    let y = topH, room = ymax;
     for (let c = 0; c < NC; c++) {
-      const v = h.cats[c] / per; if (v <= 0) continue;
+      const v = Math.min(room, h.cats[c] / per); if (v <= 0) continue;
+      room -= v;
       const hh = v / ymax * (topH - 14 * d);
       tctx.fillStyle = css(CATS[c].rgb, catOn[c] ? 0.9 : 0.25); tctx.fillRect(x0, y - hh, x1 - x0 + 0.5, hh); y -= hh;
     }
@@ -769,21 +907,26 @@ function drawTimeline() {
     tctx.lineTo(x(h.t), y);
   }
   if (hello && hello.compiles) tctx.stroke();
-  tctx.fillStyle = "#7d8590"; tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`;
-  tctx.textBaseline = "top"; tctx.textAlign = "left";
-  tctx.fillText(`thread time by category, up to ${ymax} threads (grey: waiting; white line: compile time reported)`, 4 * d, 2 * d);
-  tctx.textAlign = "right"; tctx.fillText("now", W - 4 * d, 2 * d);
-  tctx.textAlign = "center"; tctx.fillText("−30 s", left + (W - left) / 2, 2 * d); tctx.textAlign = "left";
+  const note = (text, y, color = "#7d8590") => { tctx.fillStyle = color; tctx.fillText(text, 6 * d, y); };
+  tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`; tctx.textBaseline = "top"; tctx.textAlign = "left";
+  note("threads busy", 14 * d, "#c9d1d9"); note(`of ${ymax}`, 27 * d);
+  if (hello.compiles && history.some(h => h.inf || h.cg)) note("— compiling", 40 * d, "#e6edf3");
+  tctx.fillStyle = "#7d8590"; tctx.textAlign = "right"; tctx.fillText("now", W - 4 * d, 1 * d);
+  tctx.textAlign = "center";
+  for (let k = span / 5; k < span; k += span / 5) tctx.fillText(`−${k} s`, x(now - k), 1 * d);
+  tctx.textAlign = "left";
   if (heapH) drawHeap(x, topH + 4 * d, heapH - 4 * d, W, left);
   // GC threads share one lane.
   const laneOf = (t) => roleRank(t) === 3 ? "gc" : t;
   const tids = new Set(); for (const h of history) for (const t of h.threads.keys()) tids.add(laneOf(t));
   lanes = [...tids].sort((a, b) => (a === "gc") - (b === "gc") || roleRank(a) - roleRank(b) || a - b);
-  const lh = Math.max(3 * d, Math.min(10 * d, (H - laneY - 2 * d) / Math.max(lanes.length, 1)));
+  const tall = `${118 + 12 * Math.min(12, Math.max(2, lanes.length))}px`, root = document.documentElement.style;   // room to read the lanes' names
+  if (root.getPropertyValue("--tl") !== tall) root.setProperty("--tl", tall);
+  const lh = Math.max(3 * d, Math.min(12 * d, (H - laneY - 2 * d) / Math.max(lanes.length, 1)));
   lanes.forEach((tid, i) => {
     const y = laneY + i * lh;
     if (threadFilter === tid) { tctx.fillStyle = "#1f6feb44"; tctx.fillRect(0, y, W, lh); }
-    if (lh >= 7 * d) { tctx.fillStyle = threadFilter === tid ? "#e6edf3" : "#7d8590"; tctx.font = `${Math.min(10 * d, lh)}px ui-monospace, Menlo, monospace`; tctx.fillText(laneName(tid), 2 * d, y); }
+    if (lh >= 8 * d) { tctx.fillStyle = threadFilter === tid ? "#e6edf3" : "#7d8590"; tctx.font = `${Math.min(10 * d, lh)}px ui-monospace, Menlo, monospace`; tctx.textAlign = "left"; tctx.fillText(laneTitle(tid), 6 * d, y); }
   });
   for (const h of history) {
     const x1 = x(h.t), x0 = x1 - h.dt / span * (W - left) - 0.5, per = h.rounds;
@@ -806,7 +949,7 @@ function drawTimeline() {
 // Live heap over time, with a green mark for each tick that collected garbage: taller for
 // more time spent, and white for a full collection.
 function drawHeap(x, y, h, W, left) {
-  const d = DPR(), seen = history.filter(e => e.mem), base = y + h, room = h - 13 * d;
+  const d = DPR(), seen = history.filter(e => e.mem), base = y + h, room = h - 4 * d;
   const max = Math.max(...seen.map(e => e.mem[0]), 1);
   const line = new Path2D(), area = new Path2D();
   seen.forEach((e, i) => line[i ? "lineTo" : "moveTo"](x(e.t), base - Math.max(0, e.mem[0]) / max * room));
@@ -817,8 +960,9 @@ function drawHeap(x, y, h, W, left) {
     tctx.fillStyle = e.mem[3] ? "#fff" : css(CATS[GC].rgb, 0.8); tctx.fillRect(x(e.t) - d / 2, base - v * room, d, v * room);
   }
   tctx.strokeStyle = "rgb(150,190,230)"; tctx.lineWidth = d; tctx.stroke(line);
-  tctx.fillStyle = "#7d8590"; tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`; tctx.textAlign = "left";
-  tctx.fillText(`heap ${bytes(seen[seen.length - 1].mem[0])}, up to ${bytes(max)} (green: collections, white: full ones)`, 4 * d, y);
+  tctx.font = `${10 * d}px ui-monospace, Menlo, monospace`; tctx.textAlign = "left";
+  tctx.fillStyle = "#c9d1d9"; tctx.fillText(`heap ${bytes(seen[seen.length - 1].mem[0])}`, 6 * d, y + 4 * d);
+  tctx.fillStyle = css(CATS[GC].rgb); tctx.fillText("| collecting", 6 * d, y + 17 * d);
 }
 
 // ---- side panel
@@ -832,8 +976,11 @@ function drawMemory() {
     const m = history[i].mem; if (!m) continue;
     last = last || m; dt += history[i].dt; alloc += m[1]; n += m[2]; full += m[3]; ms += m[4];
   }
-  $("mem").innerHTML = !last ? "" : `heap ${bytes(last[0])}, process ${bytes(last[5])}<br>allocating ${bytes(alloc / dt)}/s<br>` +
-    (n ? `${n} collection${n > 1 ? "s" : ""}${full ? ` (${full} full)` : ""}, paused ${(ms / dt / 10).toFixed(1)}%` : "no collections");
+  $("mem").textContent = !last ? "" : `heap ${bytes(last[0])}, process ${bytes(last[5])}` +
+    (n ? `, ${n} GC/s` : "");
+  $("mem").title = !last ? "" : `${bytes(last[0])} live in Julia's heap; the whole process uses ${bytes(last[5])}.\n` +
+    `In the last second: ${n} collections, ${full} of them full, pausing the program ${(ms / dt / 10).toFixed(1)}% of the time.`;
+  return last ? alloc / dt : 0;
 }
 function recentCats(secs) {
   const acc = new Float32Array(NC); let dt = 0, rounds = 0;
@@ -845,16 +992,81 @@ function recentCats(secs) {
   }
   return { acc, dt, rounds };
 }
-// The most common whole stack recently, as sampled (outermost frame first).
-function hotStack() {
-  let best = null;
-  // Follow the thread in focus: the filtered thread, else the main thread unless "all threads" is chosen.
-  const want = threadFilter !== null ? threadFilter : scope === "main" && hello ? hello.main : null;
-  for (const st of stacks.values())
-    if (catOn[st.cat] && (want === null || st.tid === want) && (!best || st.heat > best.heat)) best = st;
-  if (!best) return { path: [], s: 0 };
-  return { path: best.ids.map(id => nodes.get(id)).filter(Boolean).reverse(), s: share(best.heat), cat: best.cat };
+// ---- the report: where time goes, from the call paths
+// Its own half-life is longer than the map's, so that the numbers can be read.
+const LISTLIFE = 2;
+let report = null;   // {pkgs, own, nodes: Map, tree}
+const percent = (v) => v < 0.0005 ? "0%" : `${(100 * v).toFixed(v < 0.0995 ? 1 : 0)}%`;
+const onlyThread = () => threadFilter !== null ? threadFilter : scope === "main" && hello ? hello.main : null;
+const inCompiler = (n) => n.top === "Compiler" || n.top.endsWith("Compiler");
+// Compiling, collecting and loading are named as such, rather than by the part of the runtime doing them.
+const KINDS = [null, "compiling", "compiling", "garbage collection", "package loading", "compiling", null];
+function addTo(map, key, v, cat) {
+  let e = map.get(key); if (!e) map.set(key, e = { v: 0, cats: new Float32Array(NC) });
+  e.v += v; e.cats[cat] += v; return e;
 }
+// The path as shown: what the runtime or compiler does below the last Julia method becomes one entry.
+function shownPath(l) {
+  if (!KINDS[l.cat]) return l.path;
+  let k = KINDS[l.cat] === "compiling" ? l.path.findIndex(inCompiler) : -1;
+  if (k < 0) { k = l.path.length; while (k && l.path[k - 1].kind === 1) k--; }
+  return [...l.path.slice(0, k), CATS[l.cat].name];
+}
+function summarise() {
+  const r = { pkgs: new Map(), own: new Map(), nodes: new Map(), tree: { v: 0, cats: new Float32Array(NC), kids: new Map() }, weight: leafWeight };
+  const tid = onlyThread();
+  for (const l of leaves.values()) {
+    if ((tid !== null && l.tid !== tid) || !catOn[l.cat]) continue;
+    const v = l.h / leafWeight, path = l.path, last = path[path.length - 1];
+    // Base and the runtime work for whatever called them, so their time is that package's.
+    let own = null, pkg = null, base = null;
+    for (let i = path.length - 1; i >= 0 && !own; i--) {
+      const n = path[i];
+      if (n.own) own = n;
+      if (n.kind !== 1) { if (!base) base = n; if (!pkg && n.top !== "Base" && n.top !== "Core") pkg = n; }
+    }
+    pkg = pkg || base;
+    addTo(r.pkgs, KINDS[l.cat] || (pkg ? pkg.top : "native code"), v, l.cat);
+    addTo(r.own, own, v, l.cat);
+    for (const n of path) { const e = addTo(r.nodes, n, v, l.cat); e.self = e.self || 0; e.selfCats = e.selfCats || new Float32Array(NC); if (n === last) { e.self += v; e.selfCats[l.cat] += v; } }
+    let at = r.tree; at.v += v;
+    for (const n of shownPath(l)) { at = addTo(at.kids, n, v, l.cat); at.n = n; at.kids = at.kids || new Map(); }
+  }
+  report = r;
+}
+const byTime = (m) => [...m].sort((a, b) => b[1].v - a[1].v);
+// One row of a list: a bar split by category behind the share and the name.
+function row(v, cats, name, attrs = "") {
+  const max = Math.max(1, report.tree.v);   // several threads can add up to more than one
+  let at = 0;
+  const bars = CATS.map((c, i) => { const w = 100 * cats[i] / max; if (w < 0.05) return ""; const b = `<div class="bar" style="left:${at.toFixed(1)}%;width:${w.toFixed(1)}%;background:${css(c.rgb)}"></div>`; at += w; return b; }).join("");
+  return `<div class="hot" ${attrs}>${bars}<span><span class="p">${percent(v)}</span>${name}</span></div>`;
+}
+const nodeAttrs = (n) => `data-id="${n.id}" title="${esc(n.mod)}.${esc(n.name)}  ${esc(n.file)}${n.line ? ":" + n.line : ""}"`;
+const none = (text) => `<span class="muted">${text}</span>`;
+// The rows of the call tree: the biggest branches, in order, with calls that only pass through hidden.
+function treeRows(root, most) {
+  const show = new Set(), queue = [...root.kids.values()];
+  let rows = 0;
+  while (queue.length && rows < most) {
+    queue.sort((a, b) => b.v - a.v);
+    const t = queue.shift(); if (t.v < 0.015) break;
+    const kids = [...t.kids.values()], top = kids.reduce((a, b) => a && a.v >= b.v ? a : b, null);
+    t.through = !!top && top.v >= 0.93 * t.v && typeof top.n !== "string" && !root.kids.has(t.n);
+    show.add(t); if (!t.through) rows++;
+    queue.push(...kids);
+  }
+  const out = [];
+  (function walk(t, depth, skipped) {
+    for (const k of [...t.kids.values()].sort((a, b) => b.v - a.v)) {
+      if (!show.has(k)) continue;
+      if (k.through) { walk(k, depth, [...skipped, k.n]); continue; }
+      out.push({ k, depth, skipped }); walk(k, depth + 1, []);
+    }
+  })(root, 0, []);
+  return out;
+}
+
 function nodeLabel(n) { return n.kind === 1 ? n.name : `${n.mod}.${n.name}`; }
 function dominant(n, key) { let b = 0; for (let c = 1; c < NC; c++) if (n[key][c] > n[key][b]) b = c; return b; }
 
@@ -932,55 +1144,108 @@ function drawCompiles() {
   }
 }
 
-function pinFromList(n) { pinned = n; if (is3D) View3D.flyTo(n); }
+function pin(n) { pinned = n; drawCard(); for (const el of document.querySelectorAll(".list .hot")) el.classList.toggle("pinned", !!n && +el.dataset.id === n.id); }
+function pinFromList(n) {
+  pin(n); if (!n || !n.placed) return;
+  if (is3D) View3D.flyTo(n);
+  else if (view.s > 1) {   // zoomed in: bring it into view
+    const c = cellPx();
+    view.ox += baseC.width / 2 - (originX() + (n.cx + .5) * c); view.oy += baseC.height / 2 - (originY() + (n.cy + .5) * c); needBase = true;
+  }
+}
 
-function drawSide(hot) {
-  const { acc, rounds } = recentCats(1);
-  const tot = acc.reduce((a, b) => a + b, 0), per = Math.max(rounds, 1e-9);
+// What is going on, in a sentence, and the categories behind it. Redrawn often.
+function drawStatus() {
+  const { acc, rounds } = recentCats(1), alloc = drawMemory();
+  const tot = acc.reduce((a, b) => a + b, 0), per = Math.max(rounds, 1e-9), busy = (tot - acc[WAIT]) / per;
+  const main = scope === "main", parts = CATS.map((c, i) => [c.name, acc[i] / Math.max(tot - acc[WAIT], 1e-9), i]).filter(p => p[2] !== WAIT && p[1] >= 0.03).sort((a, b) => b[1] - a[1]);
+  const doing = parts.length === 1 ? parts[0][0] : parts.map(p => `${(100 * p[1]).toFixed(0)}% ${p[0]}`).join(", ");
+  let text = !history.length ? "Waiting for a Julia session." :
+    busy < 0.02 ? `<b>${main ? "Main thread idle" : "All threads idle"}</b>.` :
+    `<b>${main ? `Main thread ${Math.min(100, 100 * busy).toFixed(0)}% busy` : `${busy.toFixed(1)} threads busy`}</b>: ${doing}.`;
+  if (main && rounds) {   // say so when the work is somewhere else
+    let all = 0; for (let i = history.length - 1; i >= 0 && clock - history[i].t < 1; i--) for (let c = 0; c < NC; c++) if (c !== WAIT) all += history[i].cats[c];
+    const others = all / per - busy; if (others > 0.3) text += ` <a class="pick" id="others">${others.toFixed(1)} other threads busy</a>.`;
+  }
+  if (alloc > 1e6) text += ` Allocating ${bytes(alloc)}/s.`;
+  $("sum").innerHTML = text;
+  if ($("others")) $("others").onclick = () => setScope("all");
   $("cats").innerHTML = CATS.map((c, i) => {
     const p = tot ? 100 * acc[i] / tot : 0;
-    return `<div class="cat ${catOn[i] ? "" : "off"}" data-c="${i}" title="${c.name}: click to show or hide on the map">` +
-      `<span class="sw" style="background:${css(c.rgb)}"></span>${c.short}<span class="pct">${p.toFixed(0)}%</span>` +
+    return `<div class="cat ${catOn[i] ? "" : "off"}" data-c="${i}" title="${c.name}: ${p.toFixed(1)}% of the last second. Click to show or hide it on the map and in the lists">` +
+      `<span class="sw" style="background:${css(c.rgb)}"></span>${c.short}<span class="pct">${p >= 0.5 ? p.toFixed(0) + "%" : ""}</span>` +
       `<div class="bar" style="width:${p.toFixed(1)}%;background:${css(c.rgb, .8)}"></div></div>`;
-  }).join("") + `<div class="muted" style="margin-top:2px;grid-column:1/-1">${scope === "main"
-    ? `main thread busy ${(100 * (tot - acc[WAIT]) / per).toFixed(0)}% of the time`
-    : `${((tot - acc[WAIT]) / per).toFixed(2)} threads busy on average`}</div>`;
-  for (const el of document.querySelectorAll("#cats .cat")) el.onclick = () => { catOn[+el.dataset.c] = !catOn[+el.dataset.c]; };
-
-  drawMemory();
-
-  const key = opts.mode;
-  hot.sort((a, b) => heatOf(b, key) - heatOf(a, key));
-  $("hot").innerHTML = hot.slice(0, 20).map(n => {
-    const s = share(heatOf(n, key)), col = CATS[dominant(n, key)].rgb;
-    return `<div class="hot" data-id="${n.id}" title="${esc(n.mod)}.${esc(n.name)}  ${esc(n.file)}:${n.line}">` +
-      `<div class="bar" style="width:${Math.min(100, 100 * s).toFixed(1)}%;background:${css(col)}"></div>` +
-      `<span><span class="dot" style="background:${css(col)}"></span>${(100 * s).toFixed(1).padStart(5)}% ${esc(nodeLabel(n))}</span></div>`;
-  }).join("") || `<span class="muted">nothing running</span>`;
-
-  drawCompiles();
-
-  const hs = hotStack(), st = hs.path;
-  // When work is spread out no stack repeats, and this is just a recent one.
-  $("stackpct").textContent = st.length ? `${(100 * hs.s).toFixed(hs.s < 0.01 ? 1 : 0)}% of a thread` : "";
-  const shown = st.length > 11 ? [...st.slice(0, 2), null, ...st.slice(-8)] : st;
-  $("stack").innerHTML = shown.map((n, i) => n === null
-    ? `<div class="stk muted" style="--d:0">… ${st.length - 10} more frames</div>`
-    : `<div class="stk" data-id="${n.id}" style="--d:${Math.min(i, 12) * 0.5}" title="${esc(n.file)}:${n.line}">` +
-      `<span><span class="dot" style="background:${css(CATS[dominant(n, "incl")].rgb)}"></span>${esc(nodeLabel(n))} <span class="muted">${esc(basename(n.file))}${n.line ? ":" + n.line : ""}</span></span></div>`
-  ).join("") || "no sampled stack yet";
-  for (const el of document.querySelectorAll("#hot .hot, #stack .stk[data-id], #comp .hot")) {
-    el.onmouseenter = () => { hover = nodes.get(+el.dataset.id); };
-    el.onmouseleave = () => { hover = null; };
-    el.onclick = () => pinFromList(nodes.get(+el.dataset.id));
-  }
-
-  for (const id of ["stack", "hot", "comp", "trig"]) { const el = $(id); el.classList.toggle("clipped", el.scrollHeight > el.clientHeight + 1); }
-  $("stats").textContent = `${nodes.size.toLocaleString()} methods, ${nSeen.toLocaleString()} run, each thread sampled ${Math.round(sampleRate)}/s`;
-  $("info").textContent = hello ? `julia ${hello.version}, ${hello.interactive.length}+${hello.default.length}+${hello.gcthreads} GC threads, delay ${hello.delay * 1000} ms` : "";
+  }).join("");
+  for (const el of document.querySelectorAll("#cats .cat")) el.onclick = () => { catOn[+el.dataset.c] = !catOn[+el.dataset.c]; refresh(); };
+  $("stats").title = `${nodes.size.toLocaleString()} methods loaded, ${nSeen.toLocaleString()} seen running\n` + (!hello ? "" :
+    `Julia ${hello.version}, threads: ${hello.default.length} default, ${hello.interactive.length} interactive, ${hello.gcthreads} GC\n` +
+    `each thread is sampled ${Math.round(sampleRate)} times a second (delay ${hello.delay * 1000} ms)`);
   const f = $("filter");
   f.style.display = threadFilter === null ? "none" : "block";
-  f.textContent = threadFilter === null ? "" : `thread ${threadFilter} only ✕`;
+  f.textContent = threadFilter === null ? "" : `${laneTitle(threadFilter)} only ✕`;
+}
+const refresh = () => { lastLists = 0; lastSide = 0; summarise(); drawLists(); };
+function setScope(v) { scope = v; $("scope").textContent = v === "main" ? "main thread" : "all threads"; refresh(); }
+function drawLists() {
+  const own = hotList === "own", incl = opts.mode === "incl", r = report;
+  $("hotname").textContent = own ? "Your code" : incl ? "All methods, with callees" : "All methods";
+  $("hotname").title = own ? "Time in Base, the standard library and the runtime counts for the package or script method that called them."
+    : incl ? "Time in each method and everything it calls." : "Time in each method itself, not in what it calls.";
+  $("hotpick").textContent = own ? "show all methods" : "show your code";
+  const missing = hello && history.length > 5 && !leaves.size && !leafWeight ? none("This recording was made before call paths were recorded.") : none("nothing running");
+  $("pkgs").innerHTML = r && byTime(r.pkgs).filter(([, e]) => e.v >= 0.005).slice(0, 8).map(([name, e]) => row(e.v, e.cats, esc(name))).join("") || missing;
+  const list = !r ? [] : own ? byTime(r.own) : [...r.nodes].map(([n, e]) => incl ? [n, e] : [n, { v: e.self, cats: e.selfCats }]).sort((a, b) => b[1].v - a[1].v);
+  const shown = list.filter(([, e]) => e.v >= 0.002).slice(0, 30), names = new Map();
+  for (const [n] of shown) if (n) names.set(nodeLabel(n), (names.get(nodeLabel(n)) || 0) + 1);
+  $("hot").innerHTML = shown.map(([n, e]) =>   // methods of one function are told apart by where they are
+    n ? row(e.v, e.cats, esc(nodeLabel(n)) + (names.get(nodeLabel(n)) > 1 ? ` <span class="muted">${esc(basename(n.file))}:${n.line}</span>` : ""), nodeAttrs(n)) : row(e.v, e.cats, none("top level, or Julia itself"))).join("") || missing;
+  $("tree").innerHTML = r && treeRows(r.tree, 22).map(({ k, depth, skipped }) => {
+    const n = k.n, pass = skipped.length ? `<span class="muted">⋯</span> ` : "";
+    const via = skipped.length ? `through ${skipped.map(nodeLabel).join(" → ")}` : "";
+    const name = `<span style="margin-left:${Math.min(depth, 14) * 9}px">${pass}${typeof n === "string" ? none(n) : esc(nodeLabel(n))}</span>`;
+    return row(k.v, k.cats, name, typeof n === "string" ? `title="${esc(via)}"` : nodeAttrs(n).replace(/"$/, via ? `\n${esc(via)}"` : '"'));
+  }).join("") || missing;
+  drawCompiles();
+  wireRows(["hot", "tree", "comp"]);
+  for (const id of ["pkgs", "hot", "tree", "comp", "trig"]) { const el = $(id); el.classList.toggle("clipped", el.scrollHeight > el.clientHeight + 1); }
+}
+function wireRows(ids) {
+  for (const id of ids) for (const el of $(id).querySelectorAll("[data-id]")) {
+    const n = nodes.get(+el.dataset.id); if (!n) continue;
+    el.classList.toggle("pinned", n === pinned);
+    el.onmouseenter = () => { hover = n; };
+    el.onmouseleave = () => { hover = null; };
+    el.onclick = () => pinFromList(n);
+  }
+}
+// The selected method: its time, who calls it and what it calls.
+function drawCard() {
+  const el = $("card"), n = pinned;
+  el.style.display = n ? "block" : "none"; if (!n || !report) return;
+  const tid = onlyThread(), callers = new Map(), callees = new Map(), e = report.nodes.get(n);
+  for (const l of leaves.values()) {
+    const i = l.path.indexOf(n); if (i < 0 || (tid !== null && l.tid !== tid) || !catOn[l.cat]) continue;
+    const v = l.h / leafWeight, path = shownPath(l), k = path.indexOf(n);
+    addTo(callers, i ? l.path[i - 1] : null, v, l.cat);
+    if (k < 0) continue;
+    addTo(callees, k + 1 < path.length ? path[k + 1] : n, v, l.cat);
+  }
+  if (!e) for (const [key, h] of edgeHeat) {   // runtime functions between two methods are only known by their calls
+    const [a, b] = key.split(",").map(Number), v = share(h), cat = dominant(n, "incl");
+    if (b === n.id && nodes.get(a)) addTo(callers, nodes.get(a), v, cat);
+    if (a === n.id && nodes.get(b)) addTo(callees, nodes.get(b), v, cat);
+  }
+  const self = e ? e.self : share(heatOf(n, "self")), incl = e ? e.v : share(heatOf(n, "incl"));
+  const rows = (m, empty) => byTime(m).filter(([, x]) => x.v >= 0.001).slice(0, 6).map(([k, x]) =>
+    k === null ? row(x.v, x.cats, none("nothing: it is where the work starts")) : typeof k === "string" ? row(x.v, x.cats, none(k)) :
+    k === n ? row(x.v, x.cats, none("the method itself")) : row(x.v, x.cats, esc(nodeLabel(k)), nodeAttrs(k))).join("") || none(empty);
+  el.innerHTML = `<span class="x" title="close (Esc)">✕</span><h3>${esc(n.name)}</h3><div class="muted">${esc(n.mod)}</div>` +
+    `<div class="muted loc" title="click to select">${esc(n.file)}${n.line ? ":" + n.line : ""}</div>` +
+    `<div style="margin-top:6px"><b>${percent(incl)}</b> with callees, <b>${percent(self)}</b> in the method itself</div>` +
+    (compiledTip(n.id) ? `<div>${compiledTip(n.id).replace(/^<br>/, "")}</div>` : "") +
+    `<h2>Called by</h2><div>${rows(callers, "not running now")}</div><h2>Time goes to</h2><div>${rows(callees, "not running now")}</div>`;
+  el.querySelector(".x").onclick = () => pin(null);
+  wireRows(["card"]);
 }
 
 // ---- interaction
@@ -993,7 +1258,7 @@ function setColumns() {
   const l = leftOpen;
   $("side").classList.toggle("closed", !l); $("rside").classList.toggle("closed", !r);
   $("lfold").textContent = l ? "‹" : "running"; $("rfold").textContent = r ? "›" : "compiling";
-  const lw = l ? "270px" : "22px", rw = r ? "270px" : (hello && hello.compiles ? "22px" : "0px");
+  const lw = l ? "310px" : "22px", rw = r ? "270px" : (hello && hello.compiles ? "22px" : "0px");
   $("rside").style.display = rw === "0px" ? "none" : "flex";
   // A folded compile column lights up while code is being compiled.
   let busy = 0;
@@ -1051,7 +1316,7 @@ wrap.addEventListener("wheel", (e) => {
 wrap.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, px: e.clientX, py: e.clientY, ox: view.ox, oy: view.oy, moved: false, pan: e.button === 2 || e.shiftKey }; });
 wrap.addEventListener("contextmenu", (e) => { if (is3D) e.preventDefault(); });
 addEventListener("mouseup", (e) => {
-  if (drag && !drag.moved && e.target.closest && e.target.closest("#wrap")) pinned = nodeAt(e);
+  if (drag && !drag.moved && e.target.closest && e.target.closest("#wrap")) pin(nodeAt(e));
   drag = null;
 });
 wrap.addEventListener("dblclick", (e) => {
@@ -1075,11 +1340,11 @@ wrap.addEventListener("mousemove", (e) => {
 function showTip(e) {
   const n = nodeAt(e), tip = $("tip");
   hover = n;
-  if (!n) { tip.style.display = "none"; return; }
+  if (!n || n === pinned) { tip.style.display = "none"; return; }
   const parts = CATS.map((c, i) => [i, share(n.self[i]), share(n.incl[i])]).filter(p => p[2] > 0.001);
   tip.innerHTML = `<b>${esc(n.name)}</b> <span class="muted">${esc(n.mod)}</span><br>${esc(n.file)}${n.line ? ":" + n.line : ""}<br>` +
-    (parts.length ? parts.map(([i, s, inc]) => `<span class="dot" style="background:${css(CATS[i].rgb)}"></span>${CATS[i].short}: self ${(100 * s).toFixed(1)}%, inclusive ${(100 * inc).toFixed(1)}%`).join("<br>")
-      : (n.seen ? `<span class="muted">has run; idle now</span>` : `<span class="muted">not run yet</span>`)) + compiledTip(n.id);
+    (parts.length ? parts.map(([i, s, inc]) => `<span class="dot" style="background:${css(CATS[i].rgb)}"></span>${CATS[i].name}: ${percent(s)} in the method, ${percent(inc)} with callees`).join("<br>")
+      : (n.seen ? `<span class="muted">has run; idle now</span>` : `<span class="muted">not seen running</span>`)) + compiledTip(n.id);
   tip.style.display = "block";
   const r = wrap.getBoundingClientRect();
   tip.style.left = Math.min(e.clientX - r.left + 14, r.width - tip.offsetWidth - 4) + "px";
@@ -1094,35 +1359,50 @@ tlC.addEventListener("click", (e) => {
   if (i < 0 || i >= lanes.length || lanes[i] === "gc") return;
   setThread(threadFilter === lanes[i] ? null : lanes[i]);
 });
-function setThread(t) { threadFilter = t; holdTicks = 0; stacks = new Map(); for (const n of active) { n.self.fill(0); n.incl.fill(0); } }
+function clearHeat() {
+  holdTicks = 0; edgeHeat = new Map(); leaves = new Map(); leafWeight = 0;
+  for (const n of active) { n.self.fill(0); n.incl.fill(0); }
+}
+function setThread(t) { if (t !== threadFilter) { threadFilter = t; clearHeat(); } lastLists = 0; }
 $("filter").onclick = () => setThread(null);
-for (const id of ["hot", "stack", "comp", "trig"]) {
+for (const ev of ["mousedown", "mousemove", "wheel", "dblclick"]) $("card").addEventListener(ev, (e) => { e.stopPropagation(); $("tip").style.display = "none"; });
+$("card").addEventListener("mouseenter", () => { cardHover = true; });
+$("card").addEventListener("mouseleave", () => { cardHover = false; hover = null; });
+for (const id of ["hot", "tree", "comp", "trig"]) {
   $(id).addEventListener("mouseenter", () => { sideHover = true; });
   $(id).addEventListener("mouseleave", () => { sideHover = false; });
 }
-$("scope").onclick = (e) => { e.preventDefault(); scope = scope === "main" ? "all" : "main"; $("scope").textContent = scope === "main" ? "main thread" : "all threads"; };
+$("scope").onclick = () => setScope(scope === "main" ? "all" : "main");
+$("hotpick").onclick = () => { hotList = hotList === "own" ? "all" : "own"; drawLists(); };
 
-// The toolbar sits on the map, so its clicks, drags and scrolls must not reach it.
-for (const ev of ["mousedown", "mousemove", "wheel", "dblclick"])
-  $("toolbar").addEventListener(ev, (e) => e.stopPropagation());
 $("hl").addEventListener("input", (e) => { halflife = +e.target.value; $("hlv").textContent = halflife.toFixed(2) + " s"; });
 $("hlv").textContent = halflife.toFixed(2) + " s";
-for (const b of document.querySelectorAll("#mode button")) b.onclick = () => {
-  opts.mode = b.dataset.v;
-  for (const o of document.querySelectorAll("#mode button")) o.classList.toggle("on", o === b);
-};
-for (const b of document.querySelectorAll("#opts button")) b.onclick = () => {
+function choose(id, set) {
+  for (const b of document.querySelectorAll(`#${id} button`)) b.onclick = () => {
+    set(b.dataset.v); for (const o of document.querySelectorAll(`#${id} button`)) o.classList.toggle("on", o === b);
+  };
+}
+choose("mode", (v) => { opts.mode = v; drawKey(); lastLists = 0; });
+choose("which", (v) => { opts.map = v; view = { s: 1, ox: 0, oy: 0 }; aspect = 0; relayout(); });
+for (const b of document.querySelectorAll("#opts input[data-v]")) b.onchange = () => { opts[b.dataset.v] = b.checked; };
+for (const b of document.querySelectorAll("#time button")) b.onclick = () => {
   opts[b.dataset.v] = !opts[b.dataset.v]; b.classList.toggle("on", opts[b.dataset.v]);
-  if (b.dataset.v === "trail" && curve) finishLayout();
-  if (b.dataset.v === "hold" && opts.hold) {
-    holdTicks = 0; edgeHeat = new Map(); stacks = new Map(); compHist = []; trigHist = [];
-    for (const n of active) { n.self.fill(0); n.incl.fill(0); }
-  }
+  if (b.dataset.v === "hold" && opts.hold) { clearHeat(); compHist = []; trigHist = []; }
 };
+// A click outside an open menu closes it.
+addEventListener("mousedown", (e) => { for (const p of document.querySelectorAll(".pop[open]")) if (!p.contains(e.target)) p.open = false; });
+// The scale of heat: equal steps in brightness are equal factors in time.
+function drawKey() {
+  const n = { self: [1, 0, 0, 0, 0, 0, 0] }, stops = [];
+  for (let k = 0; k <= 10; k++) stops.push(css(heatColor(n, "self", k / 10)));
+  $("key").innerHTML = `${is3D ? "height and brightness" : "brightness"}: share of a thread` +
+    `<div class="ramp" style="background:linear-gradient(to right, ${stops.join(",")})"></div><div class="ticks">` +
+    [[0.003, "0.3%"], [0.02, "2%"], [0.1, "10%"], [0.4, "40%"]].map(([v, t]) => `<span style="left:${(100 * intensity(v)).toFixed(0)}%">${t}</span>`).join("") + "</div>";
+}
 addEventListener("keydown", (e) => {
   if (is3D && e.target.type !== "range" && !e.metaKey && !e.ctrlKey && !e.altKey && View3D.key(e.code, true)) e.preventDefault();
-  if (e.key === " ") { e.preventDefault(); $("opts").querySelector('[data-v="pause"]').click(); }
-  if (e.key === "Escape") { pinned = null; setThread(null); }
+  if (e.key === " ") { e.preventDefault(); $("time").querySelector('[data-v="pause"]').click(); }
+  if (e.key === "Escape") { pin(null); setThread(null); }
 });
 addEventListener("keyup", (e) => View3D.key(e.code, false));
 addEventListener("blur", () => View3D.releaseKeys());
@@ -1133,15 +1413,19 @@ function setView(three) {
   document.body.classList.toggle("three", is3D);
   for (const b of document.querySelectorAll("#dim button")) b.classList.toggle("on", (b.dataset.v === "3d") === is3D);
   if (three && !is3D) { const b = $("dim").querySelector('[data-v="3d"]'); b.disabled = true; b.title = "this browser has no WebGL 2"; }
-  $("help").textContent = is3D
-    ? "drag to look around, shift- or right-drag to pan, scroll to zoom, WASD to fly, double-click to go to a method · height and brightness are time; pulses run from caller to callee"
-    : "scroll to zoom, drag to pan, double-click to reset, click a cell to pin it, space to pause · calls taper to the callee; a pinned method's callers are amber";
+  const help = (list) => list.map(([a, b]) => `<p><b>${a}</b> ${b}</p>`).join("");
+  $("help").innerHTML = help([["Each cell is a method,", "grouped by package. It lights up while it runs, in the colour of what Julia is doing: see the categories on the left."],
+    ["Lines are calls,", is3D ? "with pulses running from caller to callee." : "tapering from the caller to a point at the callee."],
+    ["Click a method", "to see who calls it and where its time goes. Callers are amber. Esc closes it."]].concat(is3D ?
+    [["Drag", "to look around, shift-drag or right-drag to pan, scroll to zoom."], ["W A S D", "fly, Q and E turn, R and F move away and closer."], ["Double-click", "a method to go to it, or empty space to see the whole map."]] :
+    [["Scroll", "to zoom, drag to pan, double-click to see the whole map."]]).concat([["Space", "pauses."], ["Click a thread", "in the timeline to show only that one."]]));
+  drawKey();
   window.history.replaceState(null, "", is3D ? "#3d" : location.pathname);
   $("tip").style.display = "none"; hover = null; needBase = true;
 }
 for (const b of document.querySelectorAll("#dim button")) b.onclick = () => setView(b.dataset.v === "3d");
 $("follow").onclick = () => View3D.follow(!View3D.following());
-$("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else wrap.requestFullscreen(); };
+$("full").onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else $("stage").requestFullscreen(); };
 document.addEventListener("fullscreenchange", () => $("full").classList.toggle("on", !!document.fullscreenElement));
 
 resize();

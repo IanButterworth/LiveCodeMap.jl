@@ -122,8 +122,8 @@ void main() { vec3 c = texture(uT, uv).rgb * 4.;
     c += texture(uT, uv + uS * vec2(s, s)).rgb + texture(uT, uv + uS * vec2(s, -s)).rgb; }
   o = vec4(c / 16., 1); }`],
     final: [FULL, `#version 300 es
-precision highp float; in vec2 uv; out vec4 o; uniform sampler2D uT, uB;
-void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * .55;
+precision highp float; in vec2 uv; out vec4 o; uniform sampler2D uT, uB; uniform float uGlow;
+void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * uGlow;
   c += max(0., max(c.r, max(c.g, c.b)) - 1.) * .3;       // what is brighter than the screen turns white
   vec2 q = uv - .5; o = vec4(c * (1. - .45 * dot(q, q)), 1); }`],
   };
@@ -339,7 +339,7 @@ void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * .55;
   // ---- scene
   let raised = new Map();          // node -> {v, rgb}: methods standing above their resting height
   let groundFor = null, lastGround = 0, time = 0;
-  const rest = (n) => n.seen && opts.trail && n.kind !== 1 ? RAN : IDLE;
+  const rest = (n) => n.seen && n.kind !== 1 ? RAN : IDLE;
   const height = (n, r = raised.get(n)) => rest(n) + (r ? r.v * 0.3 * Math.min(gridW, gridH) : 0);
   const unit = (rgb) => rgb.map(v => v / 255);
 
@@ -437,37 +437,38 @@ void main() { vec3 c = texture(uT, uv).rgb + texture(uB, uv).rgb * .55;
 
     // Glow: shrink the bright parts step by step, then add each size back into the next larger one.
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
-    let from = target.scene;
-    for (const m of target.mips) { bind(0, from.t); full(P.down, { uT: 0, uS: [0.5 / m.w, 0.5 / m.h], uCut: from === target.scene ? 0.5 : 0 }, m); from = m; }
-    gl.enable(gl.BLEND);
-    for (let i = target.mips.length - 1; i > 0; i--) { const m = target.mips[i]; bind(0, m.t); full(P.up, { uT: 0, uS: [1 / m.w, 1 / m.h] }, target.mips[i - 1]); }
-    gl.disable(gl.BLEND);
-    bind(0, target.scene.t); bind(1, target.mips[0].t); full(P.final, { uT: 0, uB: 1 }, null);
+    if (opts.glow) {
+      let from = target.scene;
+      for (const m of target.mips) { bind(0, from.t); full(P.down, { uT: 0, uS: [0.5 / m.w, 0.5 / m.h], uCut: from === target.scene ? 0.5 : 0 }, m); from = m; }
+      gl.enable(gl.BLEND);
+      for (let i = target.mips.length - 1; i > 0; i--) { const m = target.mips[i]; bind(0, m.t); full(P.up, { uT: 0, uS: [1 / m.w, 1 / m.h] }, target.mips[i - 1]); }
+      gl.disable(gl.BLEND);
+    }
+    bind(0, target.scene.t); bind(1, target.mips[0].t); full(P.final, { uT: 0, uB: 1, uGlow: opts.glow ? 0.55 : 0 }, null);
 
-    drawOverlay(hot);
+    drawOverlay();
     if (mouse && moving && !drag) showTip(mouse);
   }
 
   // Names go on the flat canvas above the scene: modules and files on the ground, and the hottest methods on their towers.
-  function drawOverlay(hot) {
-    const d = DPR();
-    drawLabels((x, y) => project(x + 0.5, RAN, y + 0.5));
+  function drawOverlay() {
+    drawLabels((x, y) => project(x + 0.5, RAN, y + 0.5), () => {
+      for (const n of new Set([hover, pinned, ...(opts.names ? namedHot : [])])) nameTower(n);
+    });
     drawThreads((t) => {
       const to = height(t.at); t.h = t.h === undefined ? to : t.h + (to - t.h) * 0.2;
       return project(t.x + 0.5, t.h, t.y + 0.5);
     });
-    const tagged = new Set(opts.threads ? [...threads.values()].map(t => t.at) : []);
-    const named = [...hot].sort((a, b) => b.v - a.v).slice(0, 6).filter(n => n.v > 0.35);
-    for (const n of new Set([hover, pinned, ...named])) {
-      if (!n || !n.placed) continue;
-      const q = project(n.cx + 0.5, height(n), n.cy + 0.5); if (!q) continue;
-      const marked = n === hover || n === pinned, up = (marked ? 26 : 10) * d + (tagged.has(n) ? 16 * d : 0);
-      if (marked) {
-        hctx.strokeStyle = n === pinned ? "#fff" : "#ffffffaa"; hctx.lineWidth = 1.5 * d;
-        hctx.beginPath(); hctx.moveTo(q[0], q[1]); hctx.lineTo(q[0], q[1] - up + 8 * d); hctx.stroke();
-      }
-      label(n.name.length > 40 ? n.name.slice(0, 39) + "…" : n.name, q[0], q[1] - up, 11 * d, marked ? "#fff" : css(heatColor(n, opts.mode, n.v).map(v => v + (255 - v) * 0.4)));
+  }
+  function nameTower(n) {
+    if (!n || !n.placed) return;
+    const q = project(n.cx + 0.5, height(n), n.cy + 0.5), d = DPR(); if (!q) return;
+    const marked = n === hover || n === pinned, tagged = opts.threads && [...threads.values()].some(t => t.at === n);
+    const up = (marked ? 26 : 10) * d + (tagged ? 16 * d : 0);
+    if (marked) {
+      hctx.beginPath(); hctx.moveTo(q[0], q[1]); hctx.lineTo(q[0], q[1] - up + 8 * d); strokeMark(n);
     }
+    nameMethod(n, opts.mode, q[0], q[1], up);
   }
 
   return { start, draw, pick, orbit, zoom, key, flyTo, home, follow, following: () => auto, releaseKeys: () => held.clear() };
